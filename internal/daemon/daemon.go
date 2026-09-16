@@ -919,6 +919,9 @@ func (d *Daemon) nudgedRecently(alias string) bool {
 				return false
 			}
 		case "nudge":
+			if strings.HasPrefix(e.Detail, "auto: error") {
+				continue // never reached the pane: covers nothing
+			}
 			if e.Agent == alias || e.Target == alias {
 				return e.TS >= cutoff
 			}
