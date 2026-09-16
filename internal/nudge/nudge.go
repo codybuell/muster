@@ -19,7 +19,7 @@ import (
 // wording manufactured ack-loops — every closing ack woke the peer into an
 // instruction that said reply, which produced one more closing ack (measured
 // 2026-07-30: 14% of all bus entries were acknowledgments).
-const message = "📬 check your muster inbox: call get_inbox, read each new thread with get_thread, handle the request, and reply on the thread only if the sender needs something from you — act autonomously. Never reply just to acknowledge an ack or closure; to close out a thread yourself, reply with fyi=true so nobody is woken. (No muster MCP tools? The muster CLI is equivalent: muster inbox / thread / reply [--fyi].)"
+const message = "📬 check your muster inbox: call get_inbox, read each new thread with get_thread, handle the request, and reply on the thread only if the sender needs something from you — act autonomously. A reply that delivers what was asked for (a result, an answer, a commit sha) is NOT fyi: send it normally so the sender wakes. Use fyi=true only for a bare acknowledgement or closure, and never reply just to acknowledge an ack. (No muster MCP tools? The muster CLI is equivalent: muster inbox / thread / reply [--fyi].)"
 
 // pasteSubmitDelay is the pause between typing the nudge text and sending a
 // standalone Enter for harnesses whose TUI treats an Enter bundled with (or

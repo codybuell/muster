@@ -903,7 +903,8 @@ func hookReason(total, action int, aliases []string, label string) string {
 			"%s. %s "+
 				"Call your muster get_inbox tool now with alias '%s', read each new thread with get_thread, "+
 				"handle the request, and reply with the muster reply tool only if the sender needs something from you "+
-				"(never reply just to acknowledge an ack or closure; close out with fyi=true so nobody is woken). "+
+				"(a reply that delivers what was asked for — a result, an answer, a sha — is NOT fyi; "+
+				"use fyi=true only for a bare acknowledgement or closure, and never reply just to acknowledge an ack). "+
 				"Act autonomously — do not ask the user. "+
 				cliFallback,
 			countLine, identity, alias, alias, alias,
@@ -922,7 +923,8 @@ func hookReason(total, action int, aliases []string, label string) string {
 		"%s. %s "+
 			"For EACH alias call get_inbox, read each new thread with get_thread, handle the request, "+
 			"and reply with the muster reply tool only if the sender needs something from you "+
-			"(never reply just to acknowledge an ack or closure; close out with fyi=true so nobody is woken). "+
+			"(a reply that delivers what was asked for — a result, an answer, a sha — is NOT fyi; "+
+			"use fyi=true only for a bare acknowledgement or closure, and never reply just to acknowledge an ack). "+
 			"Act autonomously — do not ask the user. "+
 			cliFallback,
 		countLine, identity, "<alias>", "<alias>",
