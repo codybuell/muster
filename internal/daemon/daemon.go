@@ -862,11 +862,17 @@ func (d *Daemon) SetAutoNudge(n Nudger, modelTypes []string) {
 	}
 }
 
+// autoNudgeWindow is how long one nudge "covers" an agent: a second nudge
+// within it, with no drain in between, is suppressed — the agent is either
+// already acting on the first or mid-turn, and pasting into a busy composer
+// again is the storm this guards against. After the window a fresh message
+// nudges again even if old mail is still sitting there: a stale backlog must
+// not make an agent permanently un-wakeable.
+const autoNudgeWindow = 5 * time.Minute
+
 // autoNudgeRecipients nudges each recipient of a notify that qualifies: a
-// live tmux pane, an auto-nudge model type, and this thread being the
-// agent's ONLY unread thread — an agent already holding unread mail was
-// already nudged (or is mid-drain), and typing into a busy composer again is
-// exactly the storm the once-per-idle rule prevents. Best-effort and
+// live tmux pane, an auto-nudge model type, and no nudge within
+// autoNudgeWindow since the agent last drained. Best-effort and
 // asynchronous: a nudge sleeps between paste and submit, and must never hold
 // the send that triggered it.
 func (d *Daemon) autoNudgeRecipients(aliases []string, byAlias map[string]store.Agent, threadID int64) {
@@ -878,7 +884,7 @@ func (d *Daemon) autoNudgeRecipients(aliases []string, byAlias map[string]store.
 		if !found || a.Departed || a.SocketPath == "" || a.PaneID == "" || !d.autoNudge[a.ModelType] {
 			continue
 		}
-		if n, err := d.s.UnreadCount(alias); err != nil || n != 1 {
+		if d.nudgedRecently(alias) {
 			continue
 		}
 		go func(a store.Agent) {
@@ -893,6 +899,32 @@ func (d *Daemon) autoNudgeRecipients(aliases []string, byAlias map[string]store.
 			d.logEvent(store.Event{Kind: "nudge", Agent: a.Alias, ThreadID: threadID, Detail: detail})
 		}(a)
 	}
+}
+
+// nudgedRecently reports whether alias was nudged (automatically, or by an
+// operator's `muster nudge`, which journals the alias as Target) within
+// autoNudgeWindow with no inbox drain (a "read" event) since. Newest-first
+// journal scan; a journal failure reads as "not recently" — a spurious nudge
+// beats silent mail.
+func (d *Daemon) nudgedRecently(alias string) bool {
+	evs, err := d.s.Events(store.EventQuery{Agent: alias, Backlog: true, Limit: 50})
+	if err != nil {
+		return false
+	}
+	cutoff := time.Now().UnixMilli() - autoNudgeWindow.Milliseconds()
+	for _, e := range evs {
+		switch e.Kind {
+		case "read":
+			if e.Agent == alias {
+				return false
+			}
+		case "nudge":
+			if e.Agent == alias || e.Target == alias {
+				return e.TS >= cutoff
+			}
+		}
+	}
+	return false
 }
 
 // logEvent appends to the observability event log, best-effort: logging must

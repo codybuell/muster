@@ -421,8 +421,9 @@ session, so agents split across the panes of one session are distinct actors:
   scrubs `$TMUX`/`$TMUX_PANE` (Codex does) — same fallback the hooks use.
 - **Auto-nudge:** mail for a harness with no push channel (`codex`, `cursor`,
   `pi` by default; `MUSTER_AUTO_NUDGE=codex,…` or `none`) types the nudge
-  into its pane the moment it lands, once per idle period — no operator
-  `muster nudge` needed.
+  into its pane the moment it lands. One nudge covers five minutes unless
+  the agent drains in between, so a busy composer isn't pasted into
+  repeatedly — no operator `muster nudge` needed.
 - Name each pane's agent with `MUSTER_ALIAS=<name>` in that pane's shell
   before launching the harness; the tmux-session-name default would collide.
   Labels (`@claude_task`) remain a session-level property.
