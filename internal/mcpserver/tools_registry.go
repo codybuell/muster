@@ -8,7 +8,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/schuettc/muster/internal/device"
 	"github.com/schuettc/muster/internal/harnessenv"
-	"github.com/schuettc/muster/internal/tmuxenv"
 )
 
 // RegisterAgentIn is the input to register_agent. socket_path/pane_id are NOT
@@ -57,7 +56,7 @@ type ListAgentsOut struct {
 }
 
 func registerAgentHandler(_ context.Context, _ *mcp.CallToolRequest, in RegisterAgentIn) (*mcp.CallToolResult, OKOut, error) {
-	c := tmuxenv.CaptureEnv()
+	c := captureCallerTmux() // env, else ancestry (fork) — same identity every tool here resolves
 	// Minted once, up front: paneRegistration's row.Alias is always the
 	// stored, SEEDED form (both mint sites below seed before writing), while
 	// in.Alias is whatever bare or full string the model supplied. Comparing

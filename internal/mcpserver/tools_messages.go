@@ -8,7 +8,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/schuettc/muster/internal/harnessenv"
-	"github.com/schuettc/muster/internal/tmuxenv"
 )
 
 // SendMessageIn is the input to send_message.
@@ -137,15 +136,16 @@ func getInboxHandler(_ context.Context, _ *mcp.CallToolRequest, in GetInboxIn) (
 	// UUID). No caller_device_id: the register path never sends one either
 	// (it is stamped server-side only for a fixed set of session-scoped ops
 	// in remote mode — see daemon.deviceOps), so a local client mirrors that
-	// by omission. No caller_pane_id: ownership here is session-granular, not
-	// pane-granular (daemon commit 5a79d0e).
-	c := tmuxenv.CaptureEnv()
+	// by omission. caller_pane_id (fork): ownership is pane-granular, so a
+	// sibling pane in the same tmux session cannot drain this pane's mail.
+	c := captureCallerTmux()
 	h := harnessenv.FromEnv()
 	raw, err := callDaemon("get_inbox", map[string]any{
 		"alias":                     in.Alias,
 		"caller_socket_path":        c.SocketPath,
 		"caller_session_id":         c.SessionID,
 		"caller_session_created":    c.SessionCreated,
+		"caller_pane_id":            c.PaneID,
 		"caller_harness_session_id": h.SessionID,
 	})
 	if err != nil {

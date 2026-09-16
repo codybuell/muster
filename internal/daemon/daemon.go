@@ -97,6 +97,12 @@ type Daemon struct {
 	// larger one. Keyed by sessionKey; created lazily under sessMu.
 	sessMu    sync.Mutex
 	sessLocks map[string]*sync.Mutex
+
+	// nudger/autoNudge are the fork's active-wake path for harnesses without
+	// a push channel — see SetAutoNudge. Nil/empty (the zero value, and every
+	// test daemon) means notify only ever lights the badge.
+	nudger    Nudger
+	autoNudge map[string]bool
 }
 
 // New builds a Daemon over s with no listener bound. Lambda mode uses this to
@@ -350,8 +356,12 @@ func (d *Daemon) handleRegisterAgent(a map[string]any) proto.Response {
 	// store.API): on a shared roster a colliding tuple on another machine
 	// would otherwise read as "the same session", and the guard whose whole
 	// job is refusing a silent takeover would wave one through.
+	// The pane is part of that identity too: two agents split across the
+	// panes of one tmux session are different sessions for this purpose, so
+	// one must not silently take the other's alias.
 	if ifAbsent && hadOld && (old.DeviceID != newAgent.DeviceID ||
-		old.SocketPath != newAgent.SocketPath || old.SessionID != newAgent.SessionID) {
+		old.SocketPath != newAgent.SocketPath || old.SessionID != newAgent.SessionID ||
+		(old.PaneID != "" && newAgent.PaneID != "" && old.PaneID != newAgent.PaneID)) {
 		return fail(fmt.Errorf("register_agent: if_absent conflict: alias %q is already registered to a different session", alias))
 	}
 	if err := d.s.RegisterAgent(newAgent); err != nil {
@@ -416,14 +426,14 @@ func coalesce(a, b string) string {
 // proven tmux tuple, or — paneless — its row carries the caller's harness
 // UUID. No proof, or a zero session_created, owns nothing.
 //
-// Ownership is deliberately SESSION-granular, not pane-granular: there is no
-// caller_pane_id here, and there should never be one. SessionAliasLineage
-// keys on (device, socket, session_id, session_created) — a tuple, not a
-// pane — matching how the rest of the bus already treats a session as one
-// actor identity (SessionUnread sums every alias on the tuple as a single
-// badge; the tmux badge itself is a session-level option). A sibling pane in
-// the same tmux session sharing that tuple already shares the badge, so it
-// sharing the read watermark too is consistent, not a leak.
+// Ownership is PANE-granular when the caller proves a pane (caller_pane_id):
+// several agents split across the panes of one tmux session are distinct
+// actors, and pane A draining pane B's mail would silently clear B's inbox.
+// (Upstream muster keyed this on the session tuple alone, arguing that
+// sibling panes already share the tmux badge; this fork keeps the badge
+// session-level as a human affordance but scopes identity, unread, and the
+// read watermark to the pane.) A caller with no pane keeps the whole-session
+// answer, so paneless rows and legacy pane-less registrations behave as before.
 func (d *Daemon) callerOwns(alias string, a map[string]any) (bool, error) {
 	if hid := str(a, "caller_harness_session_id"); hid != "" {
 		if ag, found, err := d.s.GetAgent(alias); err != nil {
@@ -436,7 +446,7 @@ func (d *Daemon) callerOwns(alias string, a map[string]any) (bool, error) {
 	if sess == "" {
 		return false, nil
 	}
-	aliases, err := d.s.SessionAliasLineage(str(a, "caller_device_id"), sock, sess, i64(a, "caller_session_created"))
+	aliases, err := d.s.SessionAliasLineagePane(str(a, "caller_device_id"), sock, sess, i64(a, "caller_session_created"), str(a, "caller_pane_id"))
 	if err != nil {
 		return false, err
 	}
@@ -465,7 +475,7 @@ func (d *Daemon) callerOwns(alias string, a map[string]any) (bool, error) {
 func (d *Daemon) callerIdentityDetail(a map[string]any) string {
 	sock, sess := str(a, "caller_socket_path"), str(a, "caller_session_id")
 	if sess != "" {
-		if aliases, err := d.s.SessionAliasLineage(str(a, "caller_device_id"), sock, sess, i64(a, "caller_session_created")); err == nil {
+		if aliases, err := d.s.SessionAliasLineagePane(str(a, "caller_device_id"), sock, sess, i64(a, "caller_session_created"), str(a, "caller_pane_id")); err == nil {
 			for _, x := range aliases {
 				if ag, found, err := d.s.GetAgent(x); err == nil && found && !ag.Departed {
 					return x
@@ -742,13 +752,20 @@ func (d *Daemon) notifyForThread(threadID int64, actor string, initial bool) {
 			}
 		}
 	}
-	// Drop the actor's entire session: the literal alias always goes (an
+	// Drop the actor's own pane: the literal alias always goes (an
 	// unregistered actor, e.g. "operator", only has this literal exclusion
-	// to fall back on), plus any sibling alias sharing its exact tuple.
+	// to fall back on), plus any sibling alias sharing its exact tuple AND
+	// pane. A sibling in ANOTHER pane of the same tmux session is a distinct
+	// agent (fork: pane-scoped identity) and is a real recipient; a row with
+	// no stored pane carries no pane proof and keeps the session-wide rule.
 	delete(recipients, actor)
 	if actorAgent, found := byAlias[actor]; found && actorAgent.SocketPath != "" && actorAgent.SessionID != "" {
 		for alias := range recipients {
-			if peer, ok := byAlias[alias]; ok && peer.SocketPath == actorAgent.SocketPath && peer.SessionID == actorAgent.SessionID {
+			peer, ok := byAlias[alias]
+			if !ok || peer.SocketPath != actorAgent.SocketPath || peer.SessionID != actorAgent.SessionID {
+				continue
+			}
+			if peer.PaneID == "" || actorAgent.PaneID == "" || peer.PaneID == actorAgent.PaneID {
 				delete(recipients, alias)
 			}
 		}
@@ -817,6 +834,64 @@ func (d *Daemon) notifyForThread(threadID int64, actor string, initial bool) {
 			detail = "cleared"
 		}
 		d.logEvent(store.Event{Kind: "notify", Agent: g.journalAlias, ThreadID: threadID, Count: total, Detail: detail})
+	}
+
+	d.autoNudgeRecipients(aliases, byAlias, threadID)
+}
+
+// Nudger types a wake-up line into an agent's pane — nudge.TmuxNudger in
+// production, a fake in tests. Nil disables auto-nudging.
+type Nudger interface {
+	Nudge(socketPath, paneID, modelType string, submit bool) (bool, error)
+}
+
+// SetAutoNudge (fork) makes the daemon actively wake recipients whose
+// harness has no push channel. Claude Code learns of mail through the
+// muster-channel MCP server; Codex, Cursor and pi only see the inbox at turn
+// end (the Stop hook) or when something types into their pane — so mail sent
+// to an idle Codex session sat unread until an operator ran `muster nudge`.
+// modelTypes lists the model types to nudge automatically; the tmux badge
+// still lights for everyone.
+func (d *Daemon) SetAutoNudge(n Nudger, modelTypes []string) {
+	d.nudger = n
+	d.autoNudge = make(map[string]bool, len(modelTypes))
+	for _, m := range modelTypes {
+		if m = strings.TrimSpace(m); m != "" {
+			d.autoNudge[m] = true
+		}
+	}
+}
+
+// autoNudgeRecipients nudges each recipient of a notify that qualifies: a
+// live tmux pane, an auto-nudge model type, and this thread being the
+// agent's ONLY unread thread — an agent already holding unread mail was
+// already nudged (or is mid-drain), and typing into a busy composer again is
+// exactly the storm the once-per-idle rule prevents. Best-effort and
+// asynchronous: a nudge sleeps between paste and submit, and must never hold
+// the send that triggered it.
+func (d *Daemon) autoNudgeRecipients(aliases []string, byAlias map[string]store.Agent, threadID int64) {
+	if d.nudger == nil || len(d.autoNudge) == 0 {
+		return
+	}
+	for _, alias := range aliases {
+		a, found := byAlias[alias]
+		if !found || a.Departed || a.SocketPath == "" || a.PaneID == "" || !d.autoNudge[a.ModelType] {
+			continue
+		}
+		if n, err := d.s.UnreadCount(alias); err != nil || n != 1 {
+			continue
+		}
+		go func(a store.Agent) {
+			submitted, err := d.nudger.Nudge(a.SocketPath, a.PaneID, a.ModelType, true)
+			detail := "auto: submitted"
+			switch {
+			case err != nil:
+				detail = "auto: error: " + err.Error()
+			case !submitted:
+				detail = "auto: typed"
+			}
+			d.logEvent(store.Event{Kind: "nudge", Agent: a.Alias, ThreadID: threadID, Detail: detail})
+		}(a)
 	}
 }
 
@@ -1163,7 +1238,9 @@ func (d *Daemon) dispatch(req proto.Request) proto.Response {
 		// in SessionAliasLineage's base case, not in a post-filter here: the
 		// supersession walk must stay free to leave the tuple AND the device
 		// (see its doc).
-		aliases, err := d.s.SessionAliasLineage(str(a, "device_id"), socketPath, sessionID, i64(a, "session_created"))
+		// pane_id (fork) narrows the answer to one pane of the session when
+		// the caller has one: agents split across panes are distinct actors.
+		aliases, err := d.s.SessionAliasLineagePane(str(a, "device_id"), socketPath, sessionID, i64(a, "session_created"), str(a, "pane_id"))
 		if err != nil {
 			return fail(err)
 		}
@@ -1187,7 +1264,7 @@ func (d *Daemon) dispatch(req proto.Request) proto.Response {
 		if sessionID == "" {
 			return fail(fmt.Errorf("session_unread: session_id is required"))
 		}
-		total, action, err := d.s.SessionUnread(str(a, "device_id"), socketPath, sessionID, i64(a, "session_created"))
+		total, action, err := d.s.SessionUnreadPane(str(a, "device_id"), socketPath, sessionID, i64(a, "session_created"), str(a, "pane_id"))
 		if err != nil {
 			return fail(err)
 		}

@@ -406,6 +406,27 @@ won't register, drain mail, or deregister. To move the identity deliberately,
 run `muster register` from the pane that should own it — the explicit
 commands always override.
 
+### Fork: several agents per tmux session (pane-scoped identity)
+
+This fork (codybuell/muster) keys identity on the **pane**, not the tmux
+session, so agents split across the panes of one session are distinct actors:
+
+- `session_aliases`, `session_unread`, and `get_inbox` ownership take a
+  `pane_id` / `caller_pane_id`; a sibling pane cannot drain your mail, and a
+  message from the sibling pane is real mail, not "your own write". A row
+  registered with no pane keeps the old session-wide behavior.
+- The `@muster_inbox` badge stays a session option and shows the session's
+  **sum** across panes; each pane's Stop hook / channel only drains its own.
+- The MCP server resolves its pane by process ancestry when the harness
+  scrubs `$TMUX`/`$TMUX_PANE` (Codex does) — same fallback the hooks use.
+- **Auto-nudge:** mail for a harness with no push channel (`codex`, `cursor`,
+  `pi` by default; `MUSTER_AUTO_NUDGE=codex,…` or `none`) types the nudge
+  into its pane the moment it lands, once per idle period — no operator
+  `muster nudge` needed.
+- Name each pane's agent with `MUSTER_ALIAS=<name>` in that pane's shell
+  before launching the harness; the tmux-session-name default would collide.
+  Labels (`@claude_task`) remain a session-level property.
+
 ### Spanning two machines (optional)
 
 By default the bus is one SQLite file that one daemon owns, so agents on your

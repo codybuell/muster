@@ -3,8 +3,6 @@ package mcpserver
 import (
 	"encoding/json"
 	"fmt"
-
-	"github.com/schuettc/muster/internal/tmuxenv"
 )
 
 // requireRegisteredFrom gates the MCP thread-minting ops (send_message,
@@ -35,7 +33,7 @@ func requireRegisteredFrom(from string) error {
 			return nil
 		}
 	}
-	c := tmuxenv.CaptureEnv()
+	c := captureCallerTmux()
 	if row, ok := paneRegistration(c.SocketPath, c.SessionID, c.PaneID, c.SessionCreated); ok {
 		identity := fmt.Sprintf("'%s'", row.Alias)
 		if row.Label != "" {

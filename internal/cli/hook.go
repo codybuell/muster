@@ -286,7 +286,7 @@ func hookSessionStartResume(c tmuxenv.Capture, h harnessenv.Capture, model strin
 	if len(lines) == 0 {
 		return false
 	}
-	if total, _, ok := sessionUnreadForHook(c.SocketPath, c.SessionID, c.SessionCreated); ok {
+	if total, _, ok := sessionUnreadForHook(c.SocketPath, c.SessionID, c.SessionCreated, c.PaneID); ok {
 		for i := range lines {
 			lines[i].unread = total
 		}
@@ -648,14 +648,17 @@ func hookStopWalked(c tmuxenv.Capture, h harnessenv.Capture, out io.Writer) {
 // back to today's single session-name behavior so the hook never goes silent
 // because of a daemon hiccup.
 func hookStopDrain(socketPath, sessionID string, sessionCreated int64, myPane string, optCount int, label string, h harnessenv.Capture, out io.Writer) {
-	total, action, ok := sessionUnreadForHook(socketPath, sessionID, sessionCreated)
+	// Both pane-scoped (fork): the @muster_inbox gate is the session's SUM
+	// across panes, so a sibling pane's mail opens this gate too — the
+	// daemon's per-pane answer is what says whether any of it is MINE.
+	total, action, ok := sessionUnreadForHook(socketPath, sessionID, sessionCreated, myPane)
 	if !ok {
 		total, action = optCount, 0 // fall back to the tmux option value on op failure
 	}
 	if total <= 0 {
 		return
 	}
-	aliases := sessionAliasesForHook(socketPath, sessionID, sessionCreated)
+	aliases := sessionAliasesForHook(socketPath, sessionID, sessionCreated, myPane)
 
 	// Repair missing harness links (durable-alias spec: the stamp's Stop
 	// half). An alias registered via the MCP tool in an env carrying no
@@ -721,7 +724,7 @@ func hookStopPaneless(h harnessenv.Capture, out io.Writer) {
 	if tup != nil {
 		sock, sid, created = tup.SocketPath, tup.SessionID, tup.SessionCreated
 	}
-	total, action, ok := sessionUnreadForHook(sock, sid, created)
+	total, action, ok := sessionUnreadForHook(sock, sid, created, "")
 	if !ok || total <= 0 {
 		return
 	}
@@ -803,8 +806,11 @@ func stampHarnessLinks(aliases []string, h harnessenv.Capture, socketPath, sessi
 // recycled session ID is not this conversation's identity and must not be
 // named in the drain wording. 0 (a paneless tuple, or tmux not answering) is
 // the paneless/no-proof value the op already documents.
-func sessionAliasesForHook(socketPath, sessionID string, sessionCreated int64) []string {
-	raw, err := callData("session_aliases", map[string]any{"socket_path": socketPath, "session_id": sessionID, "session_created": sessionCreated})
+//
+// paneID (fork) narrows the answer to this hook's own pane; "" (paneless, or
+// a caller that cannot prove a pane) is the whole session.
+func sessionAliasesForHook(socketPath, sessionID string, sessionCreated int64, paneID string) []string {
+	raw, err := callData("session_aliases", map[string]any{"socket_path": socketPath, "session_id": sessionID, "session_created": sessionCreated, "pane_id": paneID})
 	if err == nil {
 		var res struct {
 			Aliases []string `json:"aliases"`
@@ -821,8 +827,8 @@ func sessionAliasesForHook(socketPath, sessionID string, sessionCreated int64) [
 // @muster_inbox option's count (with no action-count breakdown available).
 // sessionCreated carries the caller's live incarnation, exactly as in
 // sessionAliasesForHook.
-func sessionUnreadForHook(socketPath, sessionID string, sessionCreated int64) (total, action int, ok bool) {
-	raw, err := callData("session_unread", map[string]any{"socket_path": socketPath, "session_id": sessionID, "session_created": sessionCreated})
+func sessionUnreadForHook(socketPath, sessionID string, sessionCreated int64, paneID string) (total, action int, ok bool) {
+	raw, err := callData("session_unread", map[string]any{"socket_path": socketPath, "session_id": sessionID, "session_created": sessionCreated, "pane_id": paneID})
 	if err != nil {
 		return 0, 0, false
 	}

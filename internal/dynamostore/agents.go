@@ -495,7 +495,13 @@ func (s *Store) rawAgentItem(ctx context.Context, alias string) (map[string]type
 // as deviceID scopes it to one machine — see sameSession, which carries both,
 // and store.API for why they land in the same place and nowhere else.
 func (s *Store) SessionAliasLineage(deviceID, socketPath, sessionID string, sessionCreated int64) ([]string, error) {
-	members, err := s.sessionLineage(backgroundCtx(), deviceID, socketPath, sessionID, sessionCreated)
+	return s.SessionAliasLineagePane(deviceID, socketPath, sessionID, sessionCreated, "")
+}
+
+// SessionAliasLineagePane is SessionAliasLineage narrowed to one pane when
+// paneID is non-empty (base case only) — see store.API.
+func (s *Store) SessionAliasLineagePane(deviceID, socketPath, sessionID string, sessionCreated int64, paneID string) ([]string, error) {
+	members, err := s.sessionLineage(backgroundCtx(), deviceID, socketPath, sessionID, sessionCreated, paneID)
 	if err != nil {
 		return nil, err
 	}
@@ -551,7 +557,10 @@ func (s *Store) SessionAliasLineage(deviceID, socketPath, sessionID string, sess
 // Termination mirrors the SQLite UNION argument: an alias enters the set at
 // most once, so a malformed superseded_by cycle (A→B→A) simply adds nothing on
 // the round that would re-add a present alias, and the fixpoint loop exits.
-func (s *Store) sessionLineage(ctx context.Context, deviceID, socketPath, sessionID string, sessionCreated int64) ([]store.Agent, error) {
+//
+// paneID, when non-empty, narrows the base case to rows registered from that
+// pane — the third scoping dimension, applied exactly like the other two.
+func (s *Store) sessionLineage(ctx context.Context, deviceID, socketPath, sessionID string, sessionCreated int64, paneID string) ([]store.Agent, error) {
 	if sessionID == "" {
 		return nil, nil
 	}
@@ -603,6 +612,9 @@ func (s *Store) sessionLineage(ctx context.Context, deviceID, socketPath, sessio
 		// (picked up by the recursive step below), never as a base-case seed.
 		if !found || !sameSession(a, deviceID, socketPath, sessionID, sessionCreated) {
 			continue
+		}
+		if paneID != "" && a.PaneID != "" && a.PaneID != paneID {
+			continue // another pane's agent; a row with no stored pane matches every pane
 		}
 		if a.Departed && a.SupersededBy == "" {
 			continue

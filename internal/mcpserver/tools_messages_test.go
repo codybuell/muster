@@ -102,8 +102,8 @@ func TestSendStandingRejectedOnDirectedMessage(t *testing.T) {
 // callerOwns check (spec 2026-08-21 §3.2, daemon commit 7f17f35) can move the
 // alias's read watermark for a caller who actually owns it — without proof,
 // every MCP read is a harmless peek that never clears an agent's own badge.
-// There is deliberately no caller_pane_id: ownership is session-granular
-// (daemon commit 5a79d0e), not pane-granular.
+// caller_pane_id rides along (fork): ownership is pane-granular, so several
+// agents split across one tmux session's panes cannot drain each other's mail.
 func TestGetInboxSendsCallerProof(t *testing.T) {
 	t.Setenv("TMUX", "/tmp/sock,1,0")
 	t.Setenv("TMUX_PANE", "%6")
@@ -136,8 +136,8 @@ func TestGetInboxSendsCallerProof(t *testing.T) {
 		got["caller_session_created"] != int64(500) || got["caller_harness_session_id"] != "harness-uuid-1" {
 		t.Fatalf("caller proof missing/wrong in args: %+v", got)
 	}
-	if _, present := got["caller_pane_id"]; present {
-		t.Fatalf("caller_pane_id must never be sent — ownership is session-granular, got %+v", got)
+	if got["caller_pane_id"] != "%6" {
+		t.Fatalf("caller_pane_id must carry the caller's pane (ownership is pane-granular), got %+v", got)
 	}
 	if out.Detail != "peek only — 'backend' is not this session's; its unread state is unchanged" {
 		t.Fatalf("expected the peek notice, got %q", out.Detail)

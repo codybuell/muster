@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/schuettc/muster/internal/daemon"
 	"github.com/schuettc/muster/internal/device"
 	"github.com/schuettc/muster/internal/mcpserver"
+	"github.com/schuettc/muster/internal/nudge"
 	"github.com/schuettc/muster/internal/paths"
 	"github.com/schuettc/muster/internal/proto"
 	"github.com/schuettc/muster/internal/remote"
@@ -197,6 +199,9 @@ func runServe() int {
 			fmt.Fprintln(os.Stderr, "muster: serve:", err)
 			return 1
 		}
+		if types := autoNudgeTypes(); len(types) > 0 {
+			d.SetAutoNudge(nudge.TmuxNudger{}, types)
+		}
 	case "remote":
 		var err error
 		if d, err = serveRemote(notifier); err != nil {
@@ -218,6 +223,24 @@ func runServe() int {
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	<-sig
 	return 0
+}
+
+// AutoNudgeEnv (fork) lists, comma-separated, the model types the local
+// daemon actively wakes when mail lands for them (see daemon.SetAutoNudge).
+// Unset defaults to the harnesses that have no push channel; "none" (or
+// "off"/"0") disables auto-nudging entirely.
+const AutoNudgeEnv = "MUSTER_AUTO_NUDGE"
+
+func autoNudgeTypes() []string {
+	raw, set := os.LookupEnv(AutoNudgeEnv)
+	if !set {
+		return []string{"codex", "cursor", "pi"}
+	}
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "none", "off", "0":
+		return nil
+	}
+	return strings.Split(raw, ",")
 }
 
 // acquireServeLock serializes daemon ownership of the local socket. A client

@@ -664,6 +664,7 @@ func printThreads(out io.Writer, alias string, tasksOnly bool) error {
 		"caller_socket_path":        c.SocketPath,
 		"caller_session_id":         c.SessionID,
 		"caller_session_created":    c.SessionCreated,
+		"caller_pane_id":            c.PaneID,
 		"caller_harness_session_id": h.SessionID,
 	})
 	if err != nil {

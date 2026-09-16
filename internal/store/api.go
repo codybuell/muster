@@ -123,6 +123,13 @@ type API interface {
 	StatusCounts() ([]AliasStatus, error)
 	SessionUnread(deviceID, socketPath, sessionID string, sessionCreated int64) (total, action int, err error)
 	SessionAliasLineage(deviceID, socketPath, sessionID string, sessionCreated int64) ([]string, error)
+	// SessionUnreadPane / SessionAliasLineagePane are the pane-scoped forms:
+	// a non-empty paneID restricts the lineage walk's BASE CASE to rows
+	// registered from that pane, so several agents split across the panes of
+	// one tmux session are distinct actors with distinct mail. "" is the
+	// whole-session question and equals the unscoped method.
+	SessionUnreadPane(deviceID, socketPath, sessionID string, sessionCreated int64, paneID string) (total, action int, err error)
+	SessionAliasLineagePane(deviceID, socketPath, sessionID string, sessionCreated int64, paneID string) ([]string, error)
 	// FindConversation answers "which live row IS this conversation" (spec
 	// 2026-08-21 §2): by transcript path first when the caller has one
 	// (transcriptPath != ""), else by the full live pane tuple

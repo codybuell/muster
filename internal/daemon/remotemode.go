@@ -710,10 +710,31 @@ func (d *Daemon) deviceRoster() ([]store.Agent, error) {
 // session_unread op deliberately does not resolve (see store.API), so a
 // remote-mode badge that omitted it would ask for incarnation 0 — which seeds
 // nothing — and get an authoritative zero back for a session with mail.
+//
+// Fork: the badge is a SESSION-level tmux option, but identity is pane-scoped,
+// so the local total is the SUM over the session's distinct panes of each
+// pane's own unread — computed per pane because the sibling-author exclusion
+// differs per pane (mail from pane A is unread for pane B, not "A's own
+// write"). A tuple with any pane-less row keeps the whole-session count.
 func (d *Daemon) sessionUnread(socketPath, sessionID string, sessionCreated int64) (int, error) {
 	if d.up == nil {
-		total, _, err := d.s.SessionUnread(d.deviceID, socketPath, sessionID, sessionCreated)
-		return total, err
+		panes, err := d.sessionPanes(socketPath, sessionID)
+		if err != nil {
+			return 0, err
+		}
+		if len(panes) == 0 {
+			total, _, err := d.s.SessionUnread(d.deviceID, socketPath, sessionID, sessionCreated)
+			return total, err
+		}
+		total := 0
+		for _, pane := range panes {
+			n, _, err := d.s.SessionUnreadPane(d.deviceID, socketPath, sessionID, sessionCreated, pane)
+			if err != nil {
+				return 0, err
+			}
+			total += n
+		}
+		return total, nil
 	}
 	resp, err := d.callUpstream(proto.Request{Op: "session_unread", Args: map[string]any{
 		"device_id": d.deviceID, "socket_path": socketPath, "session_id": sessionID,
@@ -729,6 +750,33 @@ func (d *Daemon) sessionUnread(socketPath, sessionID string, sessionCreated int6
 		return 0, fmt.Errorf("session_unread: %w", err)
 	}
 	return out.Total, nil
+}
+
+// sessionPanes lists the distinct pane ids of the live rows on a session
+// tuple (this device), sorted. Empty when the tuple has no live rows OR any
+// live row carries no pane id — that row proves nothing about panes, so the
+// caller falls back to the whole-session question rather than double count.
+func (d *Daemon) sessionPanes(socketPath, sessionID string) ([]string, error) {
+	agents, err := d.s.ListAgents()
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var panes []string
+	for _, a := range agents {
+		if a.Departed || a.DeviceID != d.deviceID || a.SocketPath != socketPath || a.SessionID != sessionID {
+			continue
+		}
+		if a.PaneID == "" {
+			return nil, nil
+		}
+		if !seen[a.PaneID] {
+			seen[a.PaneID] = true
+			panes = append(panes, a.PaneID)
+		}
+	}
+	sort.Strings(panes)
+	return panes, nil
 }
 
 // upstreamAgents is the hosted roster — remote mode's answer to

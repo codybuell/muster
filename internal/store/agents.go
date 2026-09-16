@@ -478,11 +478,26 @@ FROM agents WHERE alias=?`, to, now, now, from)
 // through the recursive step, unfiltered): that is the live successor's own
 // lineage, not somebody else's leftover.
 func (s *Store) SessionUnread(deviceID, socketPath, sessionID string, sessionCreated int64) (total, action int, err error) {
+	return s.SessionUnreadPane(deviceID, socketPath, sessionID, sessionCreated, "")
+}
+
+// SessionUnreadPane is SessionUnread narrowed to ONE PANE of the tuple when
+// paneID is non-empty: only rows registered from that pane seed the lineage
+// walk, so two agents split across panes of a single tmux session each count
+// (and drain) their own mail — and a message from the sibling pane is real
+// mail here, not "one of my own writes". An empty paneID is the whole-session
+// question exactly as before (the badge sums it per pane, see
+// daemon.sessionUnread). A row with NO stored pane carries no pane proof and
+// matches every pane — the convention the hooks already use for ownership —
+// so pre-fork registrations keep their session-wide behavior. Like device and
+// incarnation, the pane scopes the BASE CASE only.
+func (s *Store) SessionUnreadPane(deviceID, socketPath, sessionID string, sessionCreated int64, paneID string) (total, action int, err error) {
 	err = s.db.QueryRow(`
 WITH RECURSIVE sess AS (
   SELECT alias, last_read_entry_id, last_read_standing_entry_id, superseded_by FROM agents
   WHERE device_id = ?3 AND socket_path = ?1 AND session_id = ?2 AND ?2 != ''
     AND (?1 = '' OR (session_created = ?4 AND ?4 != 0))
+    AND (?5 = '' OR pane_id = '' OR pane_id = ?5)
     AND (departed = 0 OR superseded_by != '')
   UNION
   SELECT a.alias, a.last_read_entry_id, a.last_read_standing_entry_id, a.superseded_by
@@ -498,7 +513,7 @@ WHERE EXISTS (SELECT 1 FROM entries e
                 AND ((threads.standing = 1 AND threads.standing_retracted = 0 AND e.id > sess.last_read_standing_entry_id)
                   OR (threads.standing = 0 AND e.id > sess.last_read_entry_id))
                 AND e.from_agent NOT IN (SELECT alias FROM sess))`,
-		socketPath, sessionID, deviceID, sessionCreated).Scan(&total, &action)
+		socketPath, sessionID, deviceID, sessionCreated, paneID).Scan(&total, &action)
 	return total, action, err
 }
 
@@ -526,17 +541,25 @@ WHERE EXISTS (SELECT 1 FROM entries e
 // hand a session a colliding machine's aliases, or a recycled session ID's
 // dead ghosts, to drain and address as its own.
 func (s *Store) SessionAliasLineage(deviceID, socketPath, sessionID string, sessionCreated int64) ([]string, error) {
+	return s.SessionAliasLineagePane(deviceID, socketPath, sessionID, sessionCreated, "")
+}
+
+// SessionAliasLineagePane is SessionAliasLineage narrowed to one pane of the
+// tuple when paneID is non-empty (base case only, as with SessionUnreadPane);
+// "" is the whole session.
+func (s *Store) SessionAliasLineagePane(deviceID, socketPath, sessionID string, sessionCreated int64, paneID string) ([]string, error) {
 	rows, err := s.db.Query(`
 WITH RECURSIVE sess AS (
   SELECT alias, superseded_by FROM agents
   WHERE device_id = ?3 AND socket_path = ?1 AND session_id = ?2 AND ?2 != ''
     AND (?1 = '' OR (session_created = ?4 AND ?4 != 0))
+    AND (?5 = '' OR pane_id = '' OR pane_id = ?5)
     AND (departed = 0 OR superseded_by != '')
   UNION
   SELECT a.alias, a.superseded_by
   FROM agents a JOIN sess ON a.superseded_by = sess.alias
 )
-SELECT alias FROM sess ORDER BY alias`, socketPath, sessionID, deviceID, sessionCreated)
+SELECT alias FROM sess ORDER BY alias`, socketPath, sessionID, deviceID, sessionCreated, paneID)
 	if err != nil {
 		return nil, err
 	}

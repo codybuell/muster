@@ -1111,11 +1111,17 @@ func (s *Store) readableThrough(ctx context.Context, a store.Agent, after int64)
 // nothing (attribution requires proof); the paneless tuple is exempt, since a
 // harness UUID is never recycled. See store.API.
 func (s *Store) SessionUnread(deviceID, socketPath, sessionID string, sessionCreated int64) (total, action int, err error) {
+	return s.SessionUnreadPane(deviceID, socketPath, sessionID, sessionCreated, "")
+}
+
+// SessionUnreadPane is SessionUnread narrowed to one pane when paneID is
+// non-empty (base case only) — see store.API.
+func (s *Store) SessionUnreadPane(deviceID, socketPath, sessionID string, sessionCreated int64, paneID string) (total, action int, err error) {
 	if sessionID == "" {
 		return 0, 0, nil
 	}
 	ctx := backgroundCtx()
-	session, err := s.sessionLineage(ctx, deviceID, socketPath, sessionID, sessionCreated)
+	session, err := s.sessionLineage(ctx, deviceID, socketPath, sessionID, sessionCreated, paneID)
 	if err != nil {
 		return 0, 0, err
 	}

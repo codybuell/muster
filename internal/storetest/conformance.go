@@ -136,6 +136,8 @@ var cases = []conformanceCase{
 	{"SessionUnreadSeparatesTmuxIncarnations", testSessionUnreadIncarnation},
 	{"SessionUnreadRefusesAnUnprovenIncarnation", testSessionUnreadZeroIncarnation},
 	{"SessionUnreadExemptsThePanelessTupleFromIncarnation", testSessionUnreadPanelessIgnoresIncarnation},
+	{"SessionUnreadPaneScopesToOnePane", testSessionUnreadPane},
+	{"SessionAliasLineagePaneScopesToOnePane", testSessionAliasLineagePane},
 
 	// Identity: harness link, become, and supersession lineage.
 	{"StampHarnessStampsBothFields", testStampHarness},
@@ -1574,6 +1576,53 @@ func testSessionUnreadSiblingAuthors(t *testing.T, s store.API) {
 	}
 	if total != 0 || action != 0 {
 		t.Fatalf("a session's own write must not flag its own thread unread, got total=%d action=%d", total, action)
+	}
+}
+
+// testSessionUnreadPane (fork): two agents split across the panes of ONE
+// tmux session are distinct actors. Mail from pane %1 to pane %2 is unread
+// for %2 and not for %1; the whole-session question ("" pane) still applies
+// the session-wide sibling-author exclusion; and a row with no stored pane
+// matches every pane.
+func testSessionUnreadPane(t *testing.T, s store.API) {
+	mustRegister(t, s, store.Agent{Alias: "a1", SocketPath: "/s", SessionID: "$1", PaneID: "%1"})
+	mustRegister(t, s, store.Agent{Alias: "a2", SocketPath: "/s", SessionID: "$1", PaneID: "%2"})
+	mustRegister(t, s, store.Agent{Alias: "legacy", SocketPath: "/s", SessionID: "$1"})
+	mustThread(t, s, store.Thread{Kind: "message", FromAgent: "a1", ToKind: "agent", ToTarget: "a2"}, "for a2")
+	mustThread(t, s, store.Thread{Kind: "message", FromAgent: "peer", ToKind: "agent", ToTarget: "legacy"}, "for legacy")
+
+	check := func(pane string, want int) {
+		t.Helper()
+		total, _, err := s.SessionUnreadPane("", "/s", "$1", liveCreated, pane)
+		if err != nil {
+			t.Fatalf("SessionUnreadPane(%q): %v", pane, err)
+		}
+		if total != want {
+			t.Fatalf("SessionUnreadPane(%q) = %d, want %d", pane, total, want)
+		}
+	}
+	check("%2", 2) // a2's own mail + the pane-less legacy row's mail
+	check("%1", 1) // only legacy's: a1's own write is not unread for a1
+	check("", 1)   // whole session: a1→a2 is a sibling write, legacy's mail counts
+}
+
+func testSessionAliasLineagePane(t *testing.T, s store.API) {
+	mustRegister(t, s, store.Agent{Alias: "a1", SocketPath: "/s", SessionID: "$1", PaneID: "%1"})
+	mustRegister(t, s, store.Agent{Alias: "a2", SocketPath: "/s", SessionID: "$1", PaneID: "%2"})
+	mustRegister(t, s, store.Agent{Alias: "legacy", SocketPath: "/s", SessionID: "$1"})
+	cases := map[string][]string{
+		"%1": {"a1", "legacy"},
+		"%2": {"a2", "legacy"},
+		"":   {"a1", "a2", "legacy"},
+	}
+	for pane, want := range cases {
+		got, err := s.SessionAliasLineagePane("", "/s", "$1", liveCreated, pane)
+		if err != nil {
+			t.Fatalf("SessionAliasLineagePane(%q): %v", pane, err)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("SessionAliasLineagePane(%q) = %v, want %v", pane, got, want)
+		}
 	}
 }
 

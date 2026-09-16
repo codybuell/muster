@@ -3,13 +3,32 @@ package mcpserver
 import (
 	"encoding/json"
 	"sort"
+	"sync"
 
 	"github.com/schuettc/muster/internal/harnessenv"
 	"github.com/schuettc/muster/internal/tmuxenv"
 )
 
-var captureCallerTmux = tmuxenv.CaptureEnv
+// captureCallerTmux resolves the pane this MCP server serves: the environment
+// when the harness passed $TMUX/$TMUX_PANE through, else the process-ancestry
+// walk (fork). Codex spawns MCP servers with a scrubbed environment, so
+// without the fallback every tool call here read as paneless and the session
+// could never find its own registration. The env read stays per call (cheap,
+// and tests vary it); the ancestry walk — a tmux round trip per socket — runs
+// once, since the pane cannot change for the life of the process.
+var captureCallerTmux = func() tmuxenv.Capture {
+	if c := tmuxenv.CaptureEnv(); c.SocketPath != "" && c.PaneID != "" {
+		return c
+	}
+	ancestryOnce.Do(func() { ancestry = tmuxenv.CaptureFromAncestry() })
+	return ancestry
+}
 var captureCallerHarness = harnessenv.FromEnv
+
+var (
+	ancestryOnce sync.Once
+	ancestry     tmuxenv.Capture
+)
 
 type callerIdentity struct {
 	Agent       rosterRow
@@ -29,8 +48,14 @@ func resolveCallerIdentity() (callerIdentity, error) {
 		return callerIdentity{}, nil
 	}
 
+	// pane_id scopes the lineage to THIS pane (fork): several agents in one
+	// tmux session each own only their own aliases. Paneless callers send "".
+	paneID := ""
+	if socketPath != "" {
+		paneID = c.PaneID
+	}
 	raw, err := callDaemon("session_aliases", map[string]any{
-		"socket_path": socketPath, "session_id": sessionID, "session_created": sessionCreated,
+		"socket_path": socketPath, "session_id": sessionID, "session_created": sessionCreated, "pane_id": paneID,
 	})
 	if err != nil {
 		return callerIdentity{}, err

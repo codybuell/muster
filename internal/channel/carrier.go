@@ -92,8 +92,10 @@ func (c *Carrier) errw() io.Writer {
 // resolve asks the daemon which live aliases this session holds. An empty
 // list is not an error — the SessionStart hook may not have registered yet.
 func (c *Carrier) resolve() ([]string, error) {
+	// pane_id (fork): push only for THIS pane's aliases — two agents in one
+	// tmux session each run a carrier, and both must not push the same mail.
 	raw, err := c.Call("session_aliases", map[string]any{
-		"socket_path": c.Ident.SocketPath, "session_id": c.Ident.SessionID, "session_created": c.Ident.SessionCreated,
+		"socket_path": c.Ident.SocketPath, "session_id": c.Ident.SessionID, "session_created": c.Ident.SessionCreated, "pane_id": c.Ident.PaneID,
 	})
 	if err != nil {
 		return nil, err
@@ -140,7 +142,7 @@ func (c *Carrier) Start() error {
 	c.cursor = head
 	c.lastErr = ""
 	raw, err := c.Call("session_unread", map[string]any{
-		"socket_path": c.Ident.SocketPath, "session_id": c.Ident.SessionID, "session_created": c.Ident.SessionCreated,
+		"socket_path": c.Ident.SocketPath, "session_id": c.Ident.SessionID, "session_created": c.Ident.SessionCreated, "pane_id": c.Ident.PaneID,
 	})
 	if err != nil {
 		c.lastErr = err.Error()

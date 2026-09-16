@@ -111,6 +111,7 @@ type sessionUnreadCount struct{ total, action int }
 type sessionTupleKey struct {
 	socketPath, sessionID string
 	sessionCreated        int64
+	paneID                string // fork: per-pane unread
 }
 
 func effectiveAgentLive(departed, sessionAlive bool) bool {
@@ -143,10 +144,10 @@ func fetchAgents(caller render.Caller) ([]agentEnriched, error) {
 			e.Label, e.LabelManual = tmuxenv.SessionLabel(a.SocketPath, a.SessionID)
 		}
 		if a.SocketPath != "" && a.SessionID != "" {
-			key := sessionTupleKey{a.SocketPath, a.SessionID, a.SessionCreated}
+			key := sessionTupleKey{a.SocketPath, a.SessionID, a.SessionCreated, a.PaneID}
 			u, ok := cache[key]
 			if !ok {
-				if total, action, uerr := sessionUnread(caller, a.SocketPath, a.SessionID, a.SessionCreated); uerr == nil {
+				if total, action, uerr := sessionUnread(caller, a.SocketPath, a.SessionID, a.SessionCreated, a.PaneID); uerr == nil {
 					u = sessionUnreadCount{total, action}
 					cache[key] = u
 				}
@@ -158,8 +159,8 @@ func fetchAgents(caller render.Caller) ([]agentEnriched, error) {
 	return out, nil
 }
 
-func sessionUnread(caller render.Caller, socketPath, sessionID string, sessionCreated int64) (total, action int, err error) {
-	raw, err := caller.Call("session_unread", map[string]any{"socket_path": socketPath, "session_id": sessionID, "session_created": sessionCreated})
+func sessionUnread(caller render.Caller, socketPath, sessionID string, sessionCreated int64, paneID string) (total, action int, err error) {
+	raw, err := caller.Call("session_unread", map[string]any{"socket_path": socketPath, "session_id": sessionID, "session_created": sessionCreated, "pane_id": paneID})
 	if err != nil {
 		return 0, 0, err
 	}

@@ -2122,7 +2122,7 @@ func TestSessionAliasesForHookSeedsTheFallback(t *testing.T) {
 	tmuxenv.Run = hookRun(map[string]string{"#{session_name}": "dotfiles"})
 	t.Cleanup(func() { tmuxenv.Run = prev })
 
-	got := sessionAliasesForHook("/tmp/sock", "$1", 100)
+	got := sessionAliasesForHook("/tmp/sock", "$1", 100, "")
 	want := []string{"testdev-dotfiles"}
 	if len(got) != 1 || got[0] != want[0] {
 		t.Fatalf("fallback aliases = %v, want %v", got, want)
@@ -2140,7 +2140,7 @@ func TestSessionAliasesForHookFallbackStaysEmptyWithNoSessionName(t *testing.T) 
 	tmuxenv.Run = func(_ ...string) (string, error) { return "", errors.New("no tmux") }
 	t.Cleanup(func() { tmuxenv.Run = prev })
 
-	got := sessionAliasesForHook("/tmp/sock", "$1", 100)
+	got := sessionAliasesForHook("/tmp/sock", "$1", 100, "")
 	if len(got) != 1 || got[0] != "" {
 		t.Fatalf("fallback aliases = %q, want a single empty string (nothing to seed)", got)
 	}
