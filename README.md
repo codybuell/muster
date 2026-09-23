@@ -390,7 +390,9 @@ of typed by hand:
   reports the unread backlog into the session's context.
 - **Stop** (turn end) → if the session has unread muster mail, the hook tells the
   agent to drain its inbox and reply, autonomously.
-- **SessionEnd** (Claude Code) → `muster deregister`; `muster gc` covers the rest.
+- **SessionEnd** (Claude Code, and Codex ≥ 0.156) → `muster deregister`;
+  `muster gc` covers the rest. Codex's `Stop` is a TURN end, not an exit, so
+  without SessionEnd wired a Codex row lingers until its pane closes.
 
 The muster binary is its own hook — point your harness at `muster hook <event>
 <model>` (e.g. `muster hook Stop claude`). Copy-paste config for Claude Code,
