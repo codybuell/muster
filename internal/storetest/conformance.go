@@ -74,6 +74,7 @@ var cases = []conformanceCase{
 	{"SetSessionLabelScopesToTheProvenIncarnation", testSetSessionLabelIncarnation},
 	{"SetSessionLabelRefusesAnUnprovenIncarnation", testSetSessionLabelZeroIncarnation},
 	{"SetSessionLabelScopesToOnePaneWhenGiven", testSetSessionLabelPaneScoped},
+	{"ProjectDefaultsToSessionName", testProjectDefaultsToSessionName},
 	{"DepartStaleSiblingsGhostGuard", testDepartStaleSiblings},
 	{"DepartStaleSiblingsNoOpsOnEmptyTuple", testDepartStaleSiblingsEmptyTuple},
 	{"DepartStaleSiblingsSparesACollidingDevice", testDepartStaleSiblingsDeviceCollision},
@@ -3113,6 +3114,35 @@ func testSetSessionLabelPaneScoped(t *testing.T, s store.API) {
 	// No pane: the whole session, as before.
 	if n, err := s.SetSessionLabel("", sock, sess, liveCreated, "", "everyone", true); err != nil || n != 3 {
 		t.Fatalf("session-wide write labelled %d rows (err %v), want 3", n, err)
+	}
+}
+
+// testProjectDefaultsToSessionName (fork): a row registered with no project
+// but a tmux session name reads back with the session name as its project —
+// rows from before the fork, and any caller that never derived one, land in
+// the right project without re-registering. An explicit project always wins.
+func testProjectDefaultsToSessionName(t *testing.T, s store.API) {
+	mustRegister(t, s, store.Agent{Alias: "legacy", SessionName: "bellhop", SocketPath: "/s", SessionID: "$7", PaneID: "%1", SessionCreated: liveCreated})
+	mustRegister(t, s, store.Agent{Alias: "explicit", SessionName: "bellhop", Project: "other", SocketPath: "/s", SessionID: "$7", PaneID: "%2", SessionCreated: liveCreated})
+	mustRegister(t, s, store.Agent{Alias: "paneless", SocketPath: "", SessionID: "uuid-1"})
+
+	for _, tc := range []struct{ alias, want string }{{"legacy", "bellhop"}, {"explicit", "other"}, {"paneless", ""}} {
+		got, ok, err := s.GetAgent(tc.alias)
+		if err != nil || !ok {
+			t.Fatalf("GetAgent %s: ok=%v err=%v", tc.alias, ok, err)
+		}
+		if got.Project != tc.want {
+			t.Errorf("GetAgent %s project = %q, want %q", tc.alias, got.Project, tc.want)
+		}
+	}
+	all, err := s.ListAgents()
+	if err != nil {
+		t.Fatalf("ListAgents: %v", err)
+	}
+	for _, a := range all {
+		if a.Alias == "legacy" && a.Project != "bellhop" {
+			t.Errorf("ListAgents legacy project = %q, want bellhop", a.Project)
+		}
 	}
 }
 

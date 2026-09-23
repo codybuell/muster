@@ -61,9 +61,21 @@ FROM agents ORDER BY alias`)
 		if err := rows.Scan(&a.Alias, &a.Role, &a.ModelType, &a.SocketPath, &a.PaneID, &a.SessionName, &a.SessionID, &a.SessionCreated, &a.DeviceID, &a.DeviceName, &a.HarnessSessionID, &a.TranscriptPath, &a.Project, &a.Label, &a.LabelManual, &a.RegisteredAt, &a.LastSeen, &a.LastReadEntryID, &a.LastReadStandingEntryID, &a.Departed, &a.SupersededBy); err != nil {
 			return nil, err
 		}
-		out = append(out, a)
+		out = append(out, WithProject(a))
 	}
 	return out, rows.Err()
+}
+
+// WithProject fills an empty Project from the row's tmux session name (fork:
+// one session per project, so the session name IS the project). Rows written
+// before the fork carried project "" on the default tmux server; reading the
+// name back at scan time corrects them without a re-registration, and keeps
+// both store backends answering alike.
+func WithProject(a Agent) Agent {
+	if a.Project == "" && a.SessionName != "" {
+		a.Project = a.SessionName
+	}
+	return a
 }
 
 // GetAgent looks up a single agent by alias. ok is false if no such agent is
@@ -91,7 +103,7 @@ func (s *Store) scanOneAgent(where string, args ...any) (Agent, bool, error) {
 	if err != nil {
 		return Agent{}, false, err
 	}
-	return a, true, nil
+	return WithProject(a), true, nil
 }
 
 // FindConversation answers "which live row IS this conversation" (spec

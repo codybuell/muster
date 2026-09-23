@@ -857,7 +857,7 @@ func agentKey(alias string) map[string]types.AttributeValue {
 }
 
 func itemToAgent(item map[string]types.AttributeValue) store.Agent {
-	return store.Agent{
+	return store.WithProject(store.Agent{
 		Alias:                   strAttr(item, "alias"),
 		Role:                    strAttr(item, "role"),
 		ModelType:               strAttr(item, "model_type"),
@@ -879,7 +879,7 @@ func itemToAgent(item map[string]types.AttributeValue) store.Agent {
 		LastReadStandingEntryID: numAttr(item, "last_read_standing_entry_id"),
 		Departed:                boolAttr(item, "departed"),
 		SupersededBy:            strAttr(item, "superseded_by"),
-	}
+	})
 }
 
 // setExpr builds a SET update expression from attrs, aliasing every attribute
