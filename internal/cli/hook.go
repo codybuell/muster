@@ -285,7 +285,7 @@ func hookSessionStartResume(c tmuxenv.Capture, h harnessenv.Capture, model strin
 		}
 		sameTuple := ag.SocketPath == c.SocketPath && ag.SessionID == c.SessionID
 		if !ag.Departed && !sameTuple && ag.SocketPath != "" &&
-			tmuxenv.IsSessionAlive(ag.SocketPath, ag.SessionID, ag.SessionCreated) {
+			tmuxenv.IsAgentAlive(ag.SocketPath, ag.SessionID, ag.SessionCreated, ag.PaneID) {
 			_, _ = fmt.Fprintf(out, "muster: alias '%s' is still live in another tmux session — not reclaimed\n", ag.Alias)
 			continue
 		}
@@ -518,7 +518,7 @@ func hookSessionEndPaneless(h harnessenv.Capture) {
 		if ag.Departed {
 			continue
 		}
-		if ag.SocketPath != "" && tmuxenv.IsSessionAlive(ag.SocketPath, ag.SessionID, ag.SessionCreated) {
+		if ag.SocketPath != "" && tmuxenv.IsAgentAlive(ag.SocketPath, ag.SessionID, ag.SessionCreated, ag.PaneID) {
 			continue
 		}
 		// ag.Alias is already the exact stored alias for this row — see the

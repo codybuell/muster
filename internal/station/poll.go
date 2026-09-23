@@ -139,9 +139,14 @@ func fetchAgents(caller render.Caller) ([]agentEnriched, error) {
 			Label: a.Label, LabelManual: a.LabelManual,
 			SocketPath: a.SocketPath, PaneID: a.PaneID, SessionID: a.SessionID, SessionCreated: a.SessionCreated,
 		}
-		e.Live = effectiveAgentLive(a.Departed, tmuxenv.IsSessionAlive(a.SocketPath, a.SessionID, a.SessionCreated))
+		e.Live = effectiveAgentLive(a.Departed, tmuxenv.IsAgentAlive(a.SocketPath, a.SessionID, a.SessionCreated, a.PaneID))
 		if e.Live {
-			e.Label, e.LabelManual = tmuxenv.SessionLabel(a.SocketPath, a.SessionID)
+			// Through the pane when known: labels are pane-scoped (fork).
+			target := a.SessionID
+			if a.PaneID != "" {
+				target = a.PaneID
+			}
+			e.Label, e.LabelManual = tmuxenv.SessionLabel(a.SocketPath, target)
 		}
 		if a.SocketPath != "" && a.SessionID != "" {
 			key := sessionTupleKey{a.SocketPath, a.SessionID, a.SessionCreated, a.PaneID}

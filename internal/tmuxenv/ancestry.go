@@ -140,7 +140,7 @@ func capturePane(sock, paneID, sessionID, sessionName string, created int64) Cap
 		SessionID:      sessionID,
 		SessionName:    sessionName,
 		SessionCreated: created,
-		Project:        ProjectFromSocket(sock),
+		Project:        ProjectFor(sock, sessionName),
 	}
 	c.Label, c.LabelManual = SessionLabel(sock, paneID)
 	return c

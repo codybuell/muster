@@ -59,6 +59,64 @@ func TestAgentsCommandListsRegistered(t *testing.T) {
 	}
 }
 
+// TestAgentsHidesDepartedUnlessAll (fork): a tombstone is history, not a
+// roster entry — hidden by default, listed with --all, and never ● even when
+// the tmux session it sat in is still up (one session per project outlives
+// every agent that exits in it).
+func TestAgentsHidesDepartedUnlessAll(t *testing.T) {
+	startTestDaemon(t)
+	prev := tmuxenv.Run
+	tmuxenv.Run = func(args ...string) (string, error) {
+		switch args[len(args)-1] {
+		case "#{session_created}":
+			return "500", nil
+		case "#{pane_id}":
+			return args[len(args)-2], nil // every pane still exists
+		}
+		return "", nil
+	}
+	t.Cleanup(func() { tmuxenv.Run = prev })
+	for _, alias := range []string{"stayer", "leaver"} {
+		if _, err := callData("register_agent", map[string]any{
+			"alias": alias, "model_type": "codex", "socket_path": "/tmp/sock",
+			"session_id": "$1", "session_created": 500, "pane_id": "%" + alias,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := callData("deregister_agent", map[string]any{"alias": "leaver"}); err != nil {
+		t.Fatal(err)
+	}
+
+	var buf bytes.Buffer
+	if err := Dispatch([]string{"agents"}, &buf); err != nil {
+		t.Fatalf("agents: %v", err)
+	}
+	if strings.Contains(buf.String(), "leaver") {
+		t.Fatalf("departed row listed by default:\n%s", buf.String())
+	}
+	if !strings.Contains(buf.String(), "stayer") {
+		t.Fatalf("live row missing:\n%s", buf.String())
+	}
+
+	buf.Reset()
+	if err := Dispatch([]string{"agents", "--all"}, &buf); err != nil {
+		t.Fatalf("agents --all: %v", err)
+	}
+	var leaverLine string
+	for _, line := range strings.Split(buf.String(), "\n") {
+		if strings.Contains(line, "leaver") {
+			leaverLine = line
+		}
+	}
+	if leaverLine == "" {
+		t.Fatalf("--all must list the departed row:\n%s", buf.String())
+	}
+	if strings.Contains(leaverLine, "●") || !strings.Contains(leaverLine, "✗") {
+		t.Fatalf("a departed row must render ✗ however alive its old session is, got %q", leaverLine)
+	}
+}
+
 // TestAgentsHidesDeviceColumnOnOneDevice pins the default: a local bus has
 // exactly one device, so a column reading "this" on every row is noise and
 // must not appear. This is the overwhelmingly common case and the one a

@@ -146,6 +146,7 @@ type agentTuple struct {
 		SocketPath     string `json:"socket_path"`
 		SessionID      string `json:"session_id"`
 		SessionCreated int64  `json:"session_created"`
+		PaneID         string `json:"pane_id"`
 	} `json:"agent"`
 }
 
@@ -189,7 +190,7 @@ func registerStation(caller render.Caller, alias string, c tmuxenv.Capture) (str
 		}
 		sameTuple := res.Agent.SocketPath == c.SocketPath && res.Agent.SessionID == c.SessionID
 		deadTakeover := res.Found && !sameTuple
-		if deadTakeover && tmuxenv.IsSessionAlive(res.Agent.SocketPath, res.Agent.SessionID, res.Agent.SessionCreated) {
+		if deadTakeover && tmuxenv.IsAgentAlive(res.Agent.SocketPath, res.Agent.SessionID, res.Agent.SessionCreated, res.Agent.PaneID) {
 			continue // LIVE collision with a different tuple: try the next suffix
 		}
 		regArgs := map[string]any{

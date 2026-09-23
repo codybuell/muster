@@ -212,10 +212,10 @@ auto-submit; other values are typed without submitting).
 
 `muster agents` shows each agent's **project** and live **label**:
 
-- **project** is derived from the tmux socket name when it follows a
-  `proj-<name>` convention (one tmux server per project). On the default tmux
-  server there's no project — everything shares one namespace, and the rest of
-  muster works the same.
+- **project** is the tmux **session name** in this fork (one session per
+  project on the default server: session `bellhop` → project `bellhop`),
+  falling back to upstream's `proj-<name>` socket convention (one tmux
+  server per project) when the session has no readable name.
 - **label** is a name for a session, and only a deliberately-set one is
   addressable — auto-generated values are shown parenthesized and are not.
   You set one by hand with `muster label backend` (or `muster label --clear`

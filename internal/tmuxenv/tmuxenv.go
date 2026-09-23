@@ -83,6 +83,18 @@ func ProjectFromSocket(socket string) string {
 	return strings.TrimPrefix(base, "proj-")
 }
 
+// ProjectFor names the project an agent belongs to (fork). We run ONE tmux
+// session per project on the default server, so the session name IS the
+// project ("bellhop", "dotfiles", …) and takes precedence; upstream's
+// one-server-per-project convention (socket "proj-<name>") stays as the
+// fallback for a session with no readable name. "" when neither says.
+func ProjectFor(socket, sessionName string) string {
+	if sessionName != "" {
+		return sessionName
+	}
+	return ProjectFromSocket(socket)
+}
+
 // LabelOption returns the tmux session option holding the label, defaulting to
 // "@claude_task", overridable via $MUSTER_LABEL_OPTION.
 func LabelOption() string {
@@ -145,6 +157,19 @@ func SessionAttached(socket, sessionID string) bool {
 // IsSessionAlive.
 func IsPaneAlive(socket, paneID string) bool {
 	return query(socket, paneID, "#{pane_id}") != ""
+}
+
+// IsAgentAlive is the ONE liveness question for a registered row (fork):
+// the same session incarnation still exists (IsSessionAlive) AND, when the
+// row was captured from a pane, that pane still exists. With one tmux
+// session per project holding several agents, session liveness alone says
+// nothing about one agent — the session outlives every pane closed in it.
+// A paneless row (paneID "") keeps the session-only answer.
+func IsAgentAlive(socket, sessionID string, created int64, paneID string) bool {
+	if !IsSessionAlive(socket, sessionID, created) {
+		return false
+	}
+	return paneID == "" || IsPaneAlive(socket, paneID)
 }
 
 // SessionName reads the LIVE session name for target (a pane or session ID)
@@ -342,6 +367,7 @@ func CaptureEnv() Capture {
 	}
 	c.SessionID = query(socket, pane, "#{session_id}")
 	c.SessionName = query(socket, pane, "#{session_name}")
+	c.Project = ProjectFor(socket, c.SessionName)
 	c.SessionCreated, _ = strconv.ParseInt(query(socket, pane, "#{session_created}"), 10, 64)
 	c.Label, c.LabelManual = SessionLabel(socket, pane)
 	return c

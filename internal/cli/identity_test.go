@@ -105,9 +105,10 @@ func TestRegisterUsesAliasPrecedenceAndCaptures(t *testing.T) {
 	if err := cmdRegister([]string{"--model", "codex", "--role", "peer"}, &buf); err != nil {
 		t.Fatal(err)
 	}
-	// verify via list_agents that alias == the seeded session name, project=="muster", label=="frontend"
+	// verify via list_agents that alias == the seeded session name, project == the
+	// session name too (fork: one session per project), label=="frontend"
 	agents := listAgentsForTest(t, sock)
-	if len(agents) != 1 || agents[0].Alias != "testdev-muster-2" || agents[0].Project != "muster" || agents[0].Label != "frontend" || !agents[0].LabelManual {
+	if len(agents) != 1 || agents[0].Alias != "testdev-muster-2" || agents[0].Project != "muster-2" || agents[0].Label != "frontend" || !agents[0].LabelManual {
 		t.Fatalf("registered=%+v", agents)
 	}
 

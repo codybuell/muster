@@ -204,8 +204,19 @@ func Dispatch(args []string, out io.Writer) error {
 }
 
 // cmdAgents lists registered agents grouped by project, showing each
-// agent's addressable label and live tmux session status.
-func cmdAgents(out io.Writer) error {
+// agent's addressable label and live tmux status.
+//
+// Departed rows are hidden unless --all (fork): a tombstone is history, and
+// listing it beside the live roster — worse, painting it ● because the tmux
+// session it once sat in is still up — made the roster read as a crowd of
+// agents that had all exited.
+func cmdAgents(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("agents", flag.ContinueOnError)
+	fs.SetOutput(out)
+	showAll := fs.Bool("all", false, "include departed (tombstoned) agents")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
 	raw, err := callData("list_agents", nil)
 	if err != nil {
 		return err
@@ -213,6 +224,15 @@ func cmdAgents(out io.Writer) error {
 	var rows []agentRow
 	if err := json.Unmarshal(raw, &rows); err != nil {
 		return err
+	}
+	if !*showAll {
+		kept := rows[:0]
+		for _, a := range rows {
+			if !a.Departed {
+				kept = append(kept, a)
+			}
+		}
+		rows = kept
 	}
 	agents := enrichAgents(rows)
 	sort.Slice(agents, func(i, j int) bool {
@@ -273,6 +293,9 @@ func cmdAgents(out io.Writer) error {
 			// session and report ITS liveness as the remote agent's. There is
 			// no way to answer the question from this device, so say so.
 			live = "◌"
+		case a.Departed:
+			// A tombstone is never live, whatever tmux says about the pane it
+			// left behind (with --all it is listed for history only).
 		case a.Live:
 			live = "●"
 		case a.SocketPath == "" && !a.Departed:

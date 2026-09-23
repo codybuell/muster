@@ -96,7 +96,7 @@ func LoadLabels(c Caller) map[string]string {
 	m := make(map[string]string, len(rows))
 	for _, a := range rows {
 		label := a.Label
-		if tmuxenv.IsSessionAlive(a.SocketPath, a.SessionID, a.SessionCreated) {
+		if tmuxenv.IsAgentAlive(a.SocketPath, a.SessionID, a.SessionCreated, a.PaneID) {
 			// Through the pane when known: labels are pane-scoped (fork).
 			target := a.SessionID
 			if a.PaneID != "" {

@@ -22,7 +22,7 @@ func enrichAgents(rows []agentRow) []enrichedAgent {
 	out := make([]enrichedAgent, 0, len(rows))
 	for _, a := range rows {
 		e := enrichedAgent{agentRow: a, EffLabel: a.Label, EffManual: a.LabelManual}
-		e.Live = tmuxenv.IsSessionAlive(a.SocketPath, a.SessionID, a.SessionCreated)
+		e.Live = tmuxenv.IsAgentAlive(a.SocketPath, a.SessionID, a.SessionCreated, a.PaneID)
 		if e.Live {
 			// Read through the pane when the row has one: labels are
 			// pane-scoped (fork), and a session query cannot see them.
@@ -37,9 +37,11 @@ func enrichAgents(rows []agentRow) []enrichedAgent {
 	return out
 }
 
-// callerProject derives the calling shell's project from its own $TMUX socket.
+// callerProject derives the calling shell's project the same way a
+// registration does (fork: the tmux session name, else the proj-<name>
+// socket), so a bare label resolves within the session the caller sits in.
 func callerProject() string {
-	return tmuxenv.ProjectFromSocket(tmuxenv.SocketFromEnv())
+	return tmuxenv.CaptureEnv().Project
 }
 
 // ResolveTarget maps a user-supplied target to a unique agent alias, scoped

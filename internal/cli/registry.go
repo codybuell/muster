@@ -187,10 +187,13 @@ alias. Departed aliases are included — their mail still waits.`,
 		},
 		{
 			Name:     "agents",
-			Synopsis: "agents",
+			Synopsis: "agents [--all]",
 			Summary:  "List registered agents, grouped by project, with live status.",
 			Help: `Shows every registered agent's project, alias, label, model, and whether
-its tmux session is still alive.
+its tmux pane (or, for a paneless row, session) is still alive.
+
+Departed agents — tombstoned by their SessionEnd hook, "muster deregister",
+or "muster gc" — are hidden; --all lists them too, always as ✗.
 
 A DEVICE column appears only when the roster spans more than one machine —
 that is, on a hosted bus with devices in it. Your own machine reads "this";
@@ -202,7 +205,7 @@ every device on the bus.`,
 				if helpRequested(args) {
 					return HelpFor("agents", out)
 				}
-				return cmdAgents(out)
+				return cmdAgents(args, out)
 			},
 		},
 		{

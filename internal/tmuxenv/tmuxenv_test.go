@@ -31,6 +31,52 @@ func TestProjectFromSocket(t *testing.T) {
 	}
 }
 
+// TestProjectFor (fork): one tmux session per project on the default server,
+// so the session name names the project; the proj-<name> socket convention
+// is only the fallback.
+func TestProjectFor(t *testing.T) {
+	cases := []struct{ socket, session, want string }{
+		{"/tmp/tmux-501/default", "bellhop", "bellhop"},
+		{"/tmp/tmux-501/proj-muster", "bellhop", "bellhop"},
+		{"/tmp/tmux-501/proj-muster", "", "muster"},
+		{"/tmp/tmux-501/default", "", ""},
+	}
+	for _, tc := range cases {
+		if got := ProjectFor(tc.socket, tc.session); got != tc.want {
+			t.Errorf("ProjectFor(%q, %q)=%q want %q", tc.socket, tc.session, got, tc.want)
+		}
+	}
+}
+
+// TestIsAgentAlive (fork): a pane row is alive only while its pane exists;
+// the session outliving a closed pane proves nothing about that agent.
+func TestIsAgentAlive(t *testing.T) {
+	withRun(t, func(args ...string) (string, error) {
+		switch args[len(args)-1] {
+		case "#{session_created}":
+			return "1784000000", nil
+		case "#{pane_id}":
+			if args[len(args)-2] == "%5" {
+				return "%5", nil
+			}
+			return "", fmt.Errorf("no such pane")
+		}
+		return "", nil
+	})
+	if !IsAgentAlive("/s", "$1", 1784000000, "%5") {
+		t.Fatal("live session + live pane must read alive")
+	}
+	if IsAgentAlive("/s", "$1", 1784000000, "%9") {
+		t.Fatal("live session + closed pane must read dead: the agent left, the session stayed")
+	}
+	if !IsAgentAlive("/s", "$1", 1784000000, "") {
+		t.Fatal("a paneless row keeps the session-only answer")
+	}
+	if IsAgentAlive("/s", "$1", 1700000000, "%5") {
+		t.Fatal("a recycled session incarnation is dead whatever the pane says")
+	}
+}
+
 func TestIsSessionAlive(t *testing.T) {
 	withRun(t, func(_ ...string) (string, error) { return "1784000000", nil })
 	if !IsSessionAlive("/s", "$1", 1784000000) {
@@ -141,7 +187,8 @@ func TestCaptureEnvPopulated(t *testing.T) {
 		}
 	})
 	c := CaptureEnv()
-	if c.Project != "muster" || c.SessionID != "$7" || c.SessionName != "muster-2" ||
+	// project = session name (fork), even on a proj-<name> socket
+	if c.Project != "muster-2" || c.SessionID != "$7" || c.SessionName != "muster-2" ||
 		c.SessionCreated != 1784000000 || c.Label != "backend" || !c.LabelManual {
 		t.Fatalf("capture=%+v", c)
 	}

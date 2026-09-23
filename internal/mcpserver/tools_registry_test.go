@@ -57,7 +57,7 @@ func TestRegisterAgentCapturesTmuxEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got["socket_path"] != "/private/tmp/tmux-501/proj-muster" || got["session_id"] != "$5" ||
-		got["project"] != "muster" || got["label"] != "backend" || got["label_manual"] != true {
+		got["project"] != "muster-2" /* session name (fork) */ || got["label"] != "backend" || got["label_manual"] != true {
 		t.Fatalf("captured args = %+v", got)
 	}
 }

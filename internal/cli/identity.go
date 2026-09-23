@@ -318,7 +318,7 @@ func cmdGC(args []string, out io.Writer) error {
 			// A paneless row (no socket) has no tmux session to be dead in, so
 			// liveness cannot condemn it — only its own departure (the
 			// SessionEnd hook, or an explicit deregister) makes it purgeable.
-			if !a.Departed && (a.SocketPath == "" || tmuxenv.IsSessionAlive(a.SocketPath, a.SessionID, a.SessionCreated)) {
+			if !a.Departed && (a.SocketPath == "" || tmuxenv.IsAgentAlive(a.SocketPath, a.SessionID, a.SessionCreated, a.PaneID)) {
 				continue // still live (or liveness-unknowable) and never departed: nothing to purge
 			}
 			if _, err := callData("purge_agent", map[string]any{"alias": a.Alias}); err != nil {
@@ -341,7 +341,7 @@ func cmdGC(args []string, out io.Writer) error {
 			if a.SocketPath == "" {
 				continue // paneless: no tmux session to judge dead — lifecycle belongs to the SessionEnd hook
 			}
-			if a.Departed || tmuxenv.IsSessionAlive(a.SocketPath, a.SessionID, a.SessionCreated) {
+			if a.Departed || tmuxenv.IsAgentAlive(a.SocketPath, a.SessionID, a.SessionCreated, a.PaneID) {
 				continue // already history, or still alive: nothing to do
 			}
 			if _, err := callData("deregister_agent", map[string]any{"alias": a.Alias}); err != nil {
