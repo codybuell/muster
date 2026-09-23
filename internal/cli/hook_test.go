@@ -82,6 +82,100 @@ func TestHookAliasSeedsExplicitOverrideToo(t *testing.T) {
 	}
 }
 
+// TestHookAliasForPrefersHarnessName (fork): the name the operator gave the
+// conversation inside the agent outranks the tmux session name — several
+// agents share one session per project, so the session name cannot tell them
+// apart — but an exported MUSTER_ALIAS still outranks both.
+func TestHookAliasForPrefersHarnessName(t *testing.T) {
+	t.Setenv("MUSTER_HOME", t.TempDir())
+	t.Setenv("MUSTER_DEVICE_NAME", "testdev")
+	t.Setenv("MUSTER_ALIAS", "")
+	c := tmuxenv.Capture{SessionName: "bellhop"}
+	if got := hookAliasFor(c, "ASTRA-A"); got != "testdev-ASTRA-A" {
+		t.Fatalf("harness name must win over the session name, got %q", got)
+	}
+	if got := hookAliasFor(c, ""); got != "testdev-bellhop" {
+		t.Fatalf("no harness name → session name, got %q", got)
+	}
+	t.Setenv("MUSTER_ALIAS", "worker")
+	if got := hookAliasFor(c, "ASTRA-A"); got != "testdev-worker" {
+		t.Fatalf("$MUSTER_ALIAS must win over the harness name, got %q", got)
+	}
+}
+
+// TestHookSessionStartAliasFromCustomTitle (fork): a fresh SessionStart with
+// a /rename'd transcript registers under THAT name — alias and label both —
+// with no MUSTER_ALIAS exported and no `muster label` run.
+func TestHookSessionStartAliasFromCustomTitle(t *testing.T) {
+	startTestDaemon(t)
+	t.Setenv("MUSTER_DEVICE_NAME", "testdev")
+	tp := writeTranscript(t, "MAIN")
+	t.Setenv("TMUX", "/tmp/sockN,1,0")
+	t.Setenv("TMUX_PANE", "%4")
+	t.Setenv("MUSTER_ALIAS", "")
+	prev := tmuxenv.Run
+	tmuxenv.Run = hookRun(map[string]string{
+		"#{session_id}": "$1", "#{session_created}": "100", "#{session_name}": "bellhop",
+	})
+	t.Cleanup(func() { tmuxenv.Run = prev })
+
+	var buf bytes.Buffer
+	payload := fmt.Sprintf(`{"source":"startup","session_id":"uuid-8","transcript_path":%q}`, tp)
+	if err := cmdHook([]string{"SessionStart"}, strings.NewReader(payload), &buf); err != nil {
+		t.Fatal(err)
+	}
+	ag := agentRowForTest(t, "testdev-MAIN")
+	if ag.Label != "MAIN" || !ag.LabelManual || ag.Project != "bellhop" || ag.PaneID != "%4" {
+		t.Fatalf("row = %+v, want alias testdev-MAIN, label MAIN (manual), project bellhop, pane %%4", ag)
+	}
+	for _, a := range listAgentsForTest(t, "") {
+		if a.Alias == "testdev-bellhop" {
+			t.Fatalf("the session-name alias must not be minted when the harness named the conversation: %+v", a)
+		}
+	}
+}
+
+// TestHookStopAdoptsRename (fork): a `/rename` typed mid-conversation moves
+// the alias at the next turn end — the old alias retires (become), the new
+// one carries the identity, and the pane label follows. The Stop output stays
+// the decision channel: nothing extra is printed.
+func TestHookStopAdoptsRename(t *testing.T) {
+	startTestDaemon(t)
+	t.Setenv("MUSTER_DEVICE_NAME", "testdev")
+	tp := writeTranscript(t, "ASTRA-A")
+	t.Setenv("TMUX", "/tmp/sockR,1,0")
+	t.Setenv("TMUX_PANE", "%6")
+	t.Setenv("MUSTER_ALIAS", "")
+	if _, err := callData("register_agent", map[string]any{
+		"alias": "testdev-bellhop", "socket_path": "/tmp/sockR", "session_id": "$1",
+		"session_created": 100, "pane_id": "%6", "model_type": "claude", "harness_session_id": "uuid-9",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	prev := tmuxenv.Run
+	tmuxenv.Run = hookRun(map[string]string{
+		"#{session_id}": "$1", "#{session_created}": "100", "#{session_name}": "bellhop",
+		"@muster_inbox": "0", // no mail: the Stop hook must still sync the name, then stay silent
+	})
+	t.Cleanup(func() { tmuxenv.Run = prev })
+
+	var buf bytes.Buffer
+	payload := fmt.Sprintf(`{"session_id":"uuid-9","transcript_path":%q}`, tp)
+	if err := cmdHook([]string{"Stop"}, strings.NewReader(payload), &buf); err != nil {
+		t.Fatal(err)
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("Stop must print nothing without mail, got %q", buf.String())
+	}
+	got := agentRowForTest(t, "testdev-ASTRA-A")
+	if got.Departed || got.PaneID != "%6" || got.Label != "ASTRA-A" || !got.LabelManual {
+		t.Fatalf("renamed row = %+v, want live on pane %%6 with label ASTRA-A", got)
+	}
+	if old := agentRowForTest(t, "testdev-bellhop"); !old.Departed || old.SupersededBy != "testdev-ASTRA-A" {
+		t.Fatalf("old alias must retire pointing at the new one, got %+v", old)
+	}
+}
+
 func TestHookStopNoTmux(t *testing.T) {
 	t.Setenv("TMUX", "")
 	// Pin the harness identity away: on a dev machine `go test` itself runs
@@ -1699,7 +1793,8 @@ func TestHookSessionStartProjectsNameOnFreshStart(t *testing.T) {
 	if err := cmdHook([]string{"SessionStart"}, strings.NewReader(payload), &buf); err != nil {
 		t.Fatal(err)
 	}
-	ag := agentRowForTest(t, "testdev-proj-start")
+	// The custom title is the alias too (fork), not just the label.
+	ag := agentRowForTest(t, "testdev-nfl-3")
 	if ag.Label != "nfl-3" || !ag.LabelManual {
 		t.Fatalf("fresh SessionStart must project the name onto the bus, got (%q, manual=%v)", ag.Label, ag.LabelManual)
 	}
@@ -1743,14 +1838,15 @@ func TestHookSessionStartProjectsNameOnResume(t *testing.T) {
 	}
 }
 
-// TestHookSessionStartSiblingPaneDoesNotStompName is the ownership gate on
-// the projection (same rule as the v0.7.1 hook-pane-ownership fix): the
-// primary conversation owns pane %1 of $1 and has named itself
-// "primary-name"; a SIBLING pane (%2) starts with its own custom-titled
-// transcript. hookMayClaimIdentity already refuses the registration — the
-// projection must refuse too, because SetSessionLabel rewrites every row on
-// the tuple, so an ungated projection would durably rename the primary
-// (labels are addresses: `send nfl-3` would then misroute).
+// TestHookSessionStartSiblingPaneDoesNotStompName (fork): the primary
+// conversation owns pane %1 of $1 and has named itself "primary-name"; a
+// SIBLING pane (%2) starts with its own custom-titled transcript. Several
+// agents per tmux session is our normal shape, so the sibling is a second
+// agent, not an intruder: it registers under ITS name and projects onto ITS
+// pane, and the primary's row and label are untouched — set_label is
+// pane-scoped, so nothing it does can reach pane %1. (Upstream refused the
+// sibling outright because both would have derived the same session-name
+// alias and the label write was session-wide.)
 func TestHookSessionStartSiblingPaneDoesNotStompName(t *testing.T) {
 	startTestDaemon(t)
 	t.Setenv("MUSTER_DEVICE_NAME", "testdev")
@@ -1784,11 +1880,12 @@ func TestHookSessionStartSiblingPaneDoesNotStompName(t *testing.T) {
 		t.Fatal(err)
 	}
 	ag := agentRowForTest(t, "testdev-primary")
-	if ag.Label != "primary-name" || !ag.LabelManual {
-		t.Fatalf("a sibling pane stomped the session's name: label = (%q, manual=%v), want (primary-name, true)", ag.Label, ag.LabelManual)
+	if ag.Label != "primary-name" || !ag.LabelManual || ag.PaneID != "%1" || ag.Departed {
+		t.Fatalf("a sibling pane stomped the primary: %+v, want label primary-name (manual) live on pane %%1", ag)
 	}
-	if buf.Len() != 0 {
-		t.Fatalf("a non-owning sibling must project nothing, got %q", buf.String())
+	sib := agentRowForTest(t, "testdev-nfl-3")
+	if sib.Label != "nfl-3" || !sib.LabelManual || sib.PaneID != "%2" {
+		t.Fatalf("the sibling must hold its own name on its own pane, got %+v", sib)
 	}
 }
 
@@ -2048,7 +2145,7 @@ func TestHookMayClaimIdentityFailsClosedOnDaemonError(t *testing.T) {
 	t.Setenv("MUSTER_ALIAS", "")
 
 	c := tmuxenv.Capture{SocketPath: "/s", PaneID: "%2", SessionID: "$1", SessionName: "primary"}
-	if hookMayClaimIdentity(c) {
+	if hookMayClaimIdentity(c, hookAlias(c)) {
 		t.Fatal("an unreachable daemon must NOT read as a claimable identity")
 	}
 }
@@ -2060,7 +2157,7 @@ func TestHookMayClaimIdentityClaimsWhenRowAbsent(t *testing.T) {
 	startTestDaemon(t)
 	t.Setenv("MUSTER_ALIAS", "")
 	c := tmuxenv.Capture{SocketPath: "/s", PaneID: "%2", SessionID: "$1", SessionName: "nobody-here"}
-	if !hookMayClaimIdentity(c) {
+	if !hookMayClaimIdentity(c, hookAlias(c)) {
 		t.Fatal("an absent row must stay claimable")
 	}
 }
@@ -2091,8 +2188,8 @@ func TestHookPrimaryMentioningTeamFlagStillRegisters(t *testing.T) {
 	if err := cmdHook([]string{"SessionStart"}, strings.NewReader(payload), &buf); err != nil {
 		t.Fatal(err)
 	}
-	// The derived session name is seeded, like every other mint site.
-	if ag := agentRowForTest(t, "testdev-prim-start"); ag.Label != "nfl-3" || !ag.LabelManual {
+	// The alias is the custom title (fork), seeded like every other mint site.
+	if ag := agentRowForTest(t, "testdev-nfl-3"); ag.Label != "nfl-3" || !ag.LabelManual {
 		t.Fatalf("a primary that merely mentions --team-name must still register and project, got (%q, manual=%v)", ag.Label, ag.LabelManual)
 	}
 }

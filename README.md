@@ -188,7 +188,12 @@ deleted (default `720h`, i.e. 30 days), so the journal doesn't grow without
 bound on a long-running daemon.
 
 `register` captures the tmux pane automatically. Alias precedence: explicit
-arg → `$MUSTER_ALIAS` → tmux session name → working-directory basename.
+arg → `$MUSTER_ALIAS` → the name you gave the conversation inside the agent
+(Claude Code's `/rename` custom-title, Codex's `/rename` thread name — this
+fork reads both at SessionStart and at every turn end, so a rename moves the
+alias and the label together) → tmux session name → working-directory
+basename. In this fork's one-session-per-project model that middle step is
+the normal one: `/rename ASTRA-A` in the agent is the whole setup.
 
 **Paneless sessions.** A session with no tmux in its environment (Claude
 Code's daemon-hosted sessions and background jobs execute outside the pane

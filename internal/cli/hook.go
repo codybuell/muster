@@ -91,6 +91,11 @@ func cmdHook(args []string, stdin io.Reader, out io.Writer) error {
 			Source string `json:"source"`
 		}
 		_ = json.Unmarshal(payload, &start)
+		// The operator's name for this conversation, read from the harness
+		// itself (fork: Claude's /rename custom-title, Codex's /rename thread
+		// name). It is the alias when no MUSTER_ALIAS is exported, and the
+		// label always — one gesture inside the agent names it everywhere.
+		name := harnessenv.ConversationName(model, h)
 		if c.SocketPath != "" && c.PaneID != "" {
 			// The resume path used to return early; it now only suppresses the
 			// default session-name register (handled), so BOTH a reclaimed
@@ -101,9 +106,9 @@ func cmdHook(args []string, stdin io.Reader, out io.Writer) error {
 			if start.Source == "resume" {
 				handled = hookSessionStartResume(c, h, model, out)
 			}
-			mayClaim := hookMayClaimIdentity(c)
+			mayClaim := hookMayClaimIdentity(c, hookAliasFor(c, name))
 			if !handled && mayClaim {
-				hookRegisterPane(c, h, model)
+				hookRegisterPane(c, h, model, name)
 			}
 			// The projection carries the SAME pane-ownership gate as the
 			// registration (the v0.7.1 rule: a sibling pane never speaks for
@@ -114,7 +119,8 @@ func cmdHook(args []string, stdin io.Reader, out io.Writer) error {
 			// misroute. A reclaimed conversation (handled) has proven its
 			// identity by reclaiming, so it projects regardless.
 			if handled || mayClaim {
-				hookProjectName(c, harnessenv.CustomTitle(h.TranscriptPath), out)
+				hookProjectName(c, name, out)
+				hookAdoptName(c, name, out)
 			}
 		} else {
 			hookSessionStartPaneless(h, model)
@@ -130,9 +136,72 @@ func cmdHook(args []string, stdin io.Reader, out io.Writer) error {
 		// ever registered (finding F2).
 		hookSessionEnd(hookCapture(), harnessenv.FromHookPayload(payload))
 	case "Stop":
-		hookStop(payload, out)
+		hookStop(payload, model, out)
 	}
 	return nil
+}
+
+// hookAdoptName makes the harness-side name this pane's ALIAS too (fork):
+// when the one live row on my pane carries a different alias, the daemon's
+// become op moves the identity (inbox watermark, harness link, project) onto
+// the new name and retires the old one. This is how a `/rename` inside the
+// agent becomes the address peers send to, with no MUSTER_ALIAS export and no
+// `muster label`. An exported MUSTER_ALIAS is a deliberate choice and wins; a
+// split identity (several live rows on the pane) is never guessed at; a name
+// held by another LIVE session is reported, not stolen. Best-effort: every
+// failure leaves the current alias in place.
+func hookAdoptName(c tmuxenv.Capture, name string, out io.Writer) {
+	if name == "" || c.SocketPath == "" || c.SessionID == "" || c.PaneID == "" || os.Getenv("MUSTER_ALIAS") != "" {
+		return
+	}
+	want := seedAlias(name)
+	var mine []agentRow
+	for _, a := range listAgentsForHook() {
+		if !a.Departed && a.SocketPath == c.SocketPath && a.SessionID == c.SessionID && a.PaneID == c.PaneID {
+			mine = append(mine, a)
+		}
+	}
+	if len(mine) != 1 || mine[0].Alias == want {
+		return
+	}
+	from := mine[0].Alias
+	if _, err := callData("become", map[string]any{"from": from, "to": want}); err != nil {
+		_, _ = fmt.Fprintf(out, "muster: still %s — could not take alias %q (%v)\n", dispAlias(from), name, err)
+		return
+	}
+	_, _ = fmt.Fprintf(out, "muster: alias %s → %s (from the harness name)\n", dispAlias(from), name)
+}
+
+// hookSyncName is the Stop-time half of name adoption (fork): a `/rename`
+// typed mid-conversation reaches the tmux label, the bus label, and the alias
+// at the next turn end instead of the next SessionStart. Silent — a Stop
+// hook's stdout is the decision channel, so nothing is printed here.
+func hookSyncName(c tmuxenv.Capture, h harnessenv.Capture, model string) {
+	if c.SocketPath == "" || c.SessionID == "" || c.PaneID == "" {
+		return
+	}
+	name := harnessenv.ConversationName(model, h)
+	if name == "" {
+		return
+	}
+	if label, _ := tmuxenv.SessionLabel(c.SocketPath, c.PaneID); label != name {
+		hookProjectName(c, name, io.Discard)
+	}
+	hookAdoptName(c, name, io.Discard)
+}
+
+// listAgentsForHook fetches the roster for a hook; nil on any failure (a hook
+// never blocks a session on a dead daemon).
+func listAgentsForHook() []agentRow {
+	raw, err := callData("list_agents", nil)
+	if err != nil {
+		return nil
+	}
+	var rows []agentRow
+	if json.Unmarshal(raw, &rows) != nil {
+		return nil
+	}
+	return rows
 }
 
 // hookProjectName projects the conversation's user-set name (the transcript
@@ -226,8 +295,8 @@ func hookCapture() tmuxenv.Capture {
 // SessionStart. It cannot delegate to cmdRegister: that reads the tmux
 // identity from the ENVIRONMENT, which a stripped hook doesn't have — the
 // capture c (env or ancestry walk) is the truth here.
-func hookRegisterPane(c tmuxenv.Capture, h harnessenv.Capture, model string) {
-	alias := hookAlias(c)
+func hookRegisterPane(c tmuxenv.Capture, h harnessenv.Capture, model, name string) {
+	alias := hookAliasFor(c, name)
 	if alias == "" {
 		return
 	}
@@ -380,8 +449,21 @@ func hookSessionStartPaneless(h harnessenv.Capture, model string) {
 // an operator cannot tell a device-scoped name from an unqualified one, and a
 // silent exception here would be invisible at the moment it mattered.
 func hookAlias(c tmuxenv.Capture) string {
+	return hookAliasFor(c, "")
+}
+
+// hookAliasFor is hookAlias with the harness-side conversation name in the
+// chain (fork): $MUSTER_ALIAS → the name the operator gave the conversation
+// inside the agent (harnessenv.ConversationName) → the tmux session name.
+// With one session per project and several agents in it, the session name
+// is the same for all of them, so the harness name is what keeps aliases
+// distinct without an export per launch.
+func hookAliasFor(c tmuxenv.Capture, name string) string {
 	if v := os.Getenv("MUSTER_ALIAS"); v != "" {
 		return seedAlias(v)
+	}
+	if name != "" {
+		return seedAlias(name)
 	}
 	return seedAlias(c.SessionName)
 }
@@ -427,11 +509,11 @@ func hookGetAgent(alias string) (agentFull, bool, error) {
 // never blocks a session either way, primaries re-register at every
 // SessionStart, and the very next hook event re-runs this check once the
 // daemon is back.
-func hookMayClaimIdentity(c tmuxenv.Capture) bool {
+func hookMayClaimIdentity(c tmuxenv.Capture, alias string) bool {
 	if c.SocketPath == "" || c.PaneID == "" {
 		return true
 	}
-	ag, found, err := hookGetAgent(hookAlias(c))
+	ag, found, err := hookGetAgent(alias)
 	if err != nil {
 		return false
 	}
@@ -590,7 +672,7 @@ type stopReason struct {
 // this fix, hookStop gated on the literal $TMUX env var alone, so it ALWAYS
 // took the paneless branch in production and stampHarnessLinks (the resume
 // spec's repair path, below) never ran.
-func hookStop(payload []byte, out io.Writer) {
+func hookStop(payload []byte, model string, out io.Writer) {
 	var in stopInput
 	_ = json.Unmarshal(payload, &in) // invalid/empty JSON -> zero value (false)
 	if in.StopHookActive || in.LoopCount > 0 {
@@ -603,10 +685,12 @@ func hookStop(payload []byte, out io.Writer) {
 	h := harnessenv.FromHookPayload(payload)
 
 	if os.Getenv("TMUX") != "" {
+		hookSyncName(tmuxenv.CaptureEnv(), h, model)
 		hookStopTmuxEnv(h, out)
 		return
 	}
 	if c := tmuxenv.CaptureFromAncestry(); c.SocketPath != "" && c.PaneID != "" {
+		hookSyncName(c, h, model)
 		hookStopWalked(c, h, out)
 		return
 	}
