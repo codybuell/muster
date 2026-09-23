@@ -18,6 +18,34 @@ calls a model.
 
 Landing page: **muster.tools**
 
+## This fork
+
+This is **codybuell/muster**, a fork of [schuettc/muster](https://github.com/schuettc/muster)
+kept for one working model that upstream does not assume: **one tmux
+session per project, several agents in it, one agent per pane**, all on the
+default tmux server. Upstream assumes one agent per tmux session (or one tmux
+server per project). `main` here is the working line; upstream is merged in
+as needed. What the fork changes:
+
+- **Identity is the pane.** Rows carry `pane_id`; inbox ownership, the
+  mailbox badge, nudges, and the Stop hook are all per pane.
+- **Labels are pane options.** `muster label` writes `@claude_task` with
+  `set-option -p`; each pane reads its own label, or inherits the session's.
+- **Project is the tmux session name** (`bellhop` → project `bellhop`).
+  Upstream's `proj-<name>` socket convention is the fallback.
+- **Names come from the agent.** `/rename` inside Claude Code or Codex sets
+  the alias and the label; no `MUSTER_ALIAS` export, no `muster label`
+  needed. Read at SessionStart and every turn end.
+- **Liveness is the pane.** A row is live while its pane exists in the same
+  session incarnation; `muster agents` hides tombstones (`--all` shows them).
+- **Auto-nudge** types "check your muster inbox" into recipients whose
+  harness has no push channel (`MUSTER_AUTO_NUDGE=codex,cursor,pi`).
+- Codex ≥ 0.156 `SessionEnd` hook wired (`contrib/codex-hooks.json`).
+
+Build and install: `GOTOOLCHAIN=auto CGO_ENABLED=0 go build -o
+~/.local/bin/muster ./cmd/muster`, then restart `muster serve`. See
+`CLAUDE.md` for the branch model and the test-environment caveats.
+
 ## Status
 
 **v0.18.0** — muster is now source-available under the **Business Source License

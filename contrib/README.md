@@ -20,7 +20,9 @@ session hooks at `muster hook <event> <model>`:
 - **SessionStart** → registers the session on the bus.
 - **Stop** (turn end) → if the session has unread muster mail, tells the agent
   to drain its inbox and reply — autonomously.
-- **SessionEnd** (Claude Code only; Codex has no such event) → deregisters.
+- **SessionEnd** (Claude Code, and Codex ≥ 0.156) → deregisters. Codex's
+  `Stop` fires per turn, not at exit, so without this a Codex row lingers
+  until its pane closes or `muster gc` runs.
 
 Setup:
 

@@ -34,11 +34,53 @@ Versions before v0.18.0 stay MIT in perpetuity.
 - Build + run: `go build -o ~/.local/bin/muster ./cmd/muster`, then
   `muster serve | mcp | agents | send | inbox | tasks | nudge | register | status | update | commands | standing | channel | station | …`.
 
-## Branch model
+## Branch model (this fork)
+
+This clone is **codybuell/muster**, Cody's fork (see "This fork" in the
+README). `main` is the working line: fork commits land on `main` directly
+(short-lived `feat/*` branches are fine, fast-forwarded in). Upstream
+(`schuettc/muster`) is merged into `main` when wanted; resolve conflicts in
+favour of the pane/session model described in the README.
+
+**No releases from this fork.** `.github/workflows/release.yml` has its
+push-to-main trigger removed here (workflow_dispatch only): the fork carries
+no release tags and none of upstream's signing secrets, so upstream's
+"merge to main = release" would fail at codesign on every push. Leave
+`VERSION` at the upstream number the fork is based on; the installed binary
+is stamped `<VERSION>-pane-labels (<sha>)` by the build command below.
+`ci.yml` (`just verify`) still runs on pushes to `main`. The upstream notes
+further down (`dev` promotion, version-guard) describe upstream's process,
+kept for when changes are offered back.
+
+Build and install after a change:
+
+```bash
+GOTOOLCHAIN=auto CGO_ENABLED=0 go build \
+  -ldflags "-X github.com/schuettc/muster/internal/version.version=$(cat VERSION)-pane-labels -X github.com/schuettc/muster/internal/version.commit=$(git rev-parse --short HEAD)" \
+  -o ~/.local/bin/muster ./cmd/muster
+pkill -f 'muster serve'; (MUSTER_AUTO_NUDGE=codex,cursor,pi nohup muster serve >"$HOME/.local/share/muster/serve.log" 2>&1 &)
+```
+
+Hooks and the CLI pick up the new binary immediately; only the daemon needs
+the restart. Running agents keep working through it.
+
+**Tests and the developer's own tmux/muster environment.** The suite is run
+from inside a live tmux pane with a registered agent, and several tests read
+`$TMUX`, `$TMUX_PANE`, `$MUSTER_ALIAS`, and `$CLAUDE_CODE_SESSION_ID` through
+the real capture paths. Run it hermetically:
+
+```bash
+env -u MUSTER_ALIAS -u TMUX_PANE -u TMUX go test -race ./...
+```
+
+`GOTOOLCHAIN=auto` is needed when the shell inherits a pinned toolchain from
+another project's `.envrc` (bellhop pins go1.25.5; muster needs 1.26+).
+
+### Upstream's branch model (for reference)
 
 `feat/* → dev → main`. CI (`just verify`) is required on `dev` and `main`; `main` is
-the release line. Never develop on `main` — do feature work in a git worktree off
-`dev`, merged via PR.
+the release line. Upstream never develops on `main` — feature work happens in a
+git worktree off `dev`, merged via PR.
 
 **Releases are automated.** The `VERSION` file is the knob: bump it on `dev`, and
 when the promotion PR merges to `main`, the release workflow tags `v<VERSION>`,

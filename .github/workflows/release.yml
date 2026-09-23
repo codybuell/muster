@@ -21,9 +21,12 @@ name: release
 #                   pre-release so it never becomes "Latest" and never collides
 #                   with the v<VERSION> that main will publish later. Use it to
 #                   put a build on a second machine before promoting.
+# FORK (codybuell/muster): the push-to-main trigger is removed. This fork has
+# no release tags and none of upstream's signing secrets, so every push to
+# main would try to cut v<VERSION> and fail at codesign, leaving a stray tag.
+# Releases here are manual: workflow_dispatch only. Upstream's trigger was
+#   push: { branches: [main] }
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       tag:
