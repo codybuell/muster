@@ -1466,7 +1466,9 @@ func (d *Daemon) dispatch(req proto.Request) proto.Response {
 		// CLI's existing "bus label sync failed / refreshes on next
 		// register" warning path already communicates a 0-update as
 		// silence — acceptable single-binary skew.
-		n, err := d.s.SetSessionLabel(str(a, "device_id"), str(a, "socket_path"), str(a, "session_id"), i64(a, "session_created"), str(a, "label"), boolArg(a, "label_manual"))
+		// pane_id (fork) narrows the write to the labelled pane; an old
+		// caller omitting it relabels the whole session as before.
+		n, err := d.s.SetSessionLabel(str(a, "device_id"), str(a, "socket_path"), str(a, "session_id"), i64(a, "session_created"), str(a, "pane_id"), str(a, "label"), boolArg(a, "label_manual"))
 		if err != nil {
 			return fail(err)
 		}

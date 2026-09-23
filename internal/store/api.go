@@ -95,7 +95,9 @@ type API interface {
 	GetAgent(alias string) (Agent, bool, error)
 	DepartAgent(alias string) error
 	DepartStaleSiblings(deviceID, socketPath, sessionID string, created int64, keepAlias string) ([]string, error)
-	SetSessionLabel(deviceID, socketPath, sessionID string, sessionCreated int64, label string, manual bool) (int64, error)
+	// paneID, when non-empty, narrows the write to the one pane that was
+	// labelled (fork: labels are pane-scoped); "" relabels the whole session.
+	SetSessionLabel(deviceID, socketPath, sessionID string, sessionCreated int64, paneID, label string, manual bool) (int64, error)
 	DeleteAgent(alias string) error
 	CreateThread(t Thread, firstBody string) (int64, error)
 	// SetStandingOrder create-or-replaces the standing order identified by

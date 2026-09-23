@@ -77,6 +77,7 @@ type labelRow struct {
 	SocketPath     string `json:"socket_path"`
 	SessionID      string `json:"session_id"`
 	SessionCreated int64  `json:"session_created"`
+	PaneID         string `json:"pane_id"`
 }
 
 // LoadLabels fetches the current alias→label map, best-effort: on any error
@@ -96,7 +97,12 @@ func LoadLabels(c Caller) map[string]string {
 	for _, a := range rows {
 		label := a.Label
 		if tmuxenv.IsSessionAlive(a.SocketPath, a.SessionID, a.SessionCreated) {
-			label, _ = tmuxenv.SessionLabel(a.SocketPath, a.SessionID)
+			// Through the pane when known: labels are pane-scoped (fork).
+			target := a.SessionID
+			if a.PaneID != "" {
+				target = a.PaneID
+			}
+			label, _ = tmuxenv.SessionLabel(a.SocketPath, target)
 		}
 		m[a.Alias] = label
 	}

@@ -426,7 +426,9 @@ session, so agents split across the panes of one session are distinct actors:
   repeatedly — no operator `muster nudge` needed.
 - Name each pane's agent with `MUSTER_ALIAS=<name>` in that pane's shell
   before launching the harness; the tmux-session-name default would collide.
-  Labels (`@claude_task`) remain a session-level property.
+  Labels (`@claude_task`) are a **pane-level** property in this fork: `muster
+  label <name>` run in a pane names that pane's agent only (tmux ≥ 3.0 pane
+  options), and a pane without its own label still inherits the session's.
 
 ### Spanning two machines (optional)
 

@@ -5,7 +5,8 @@ Conventions for working in this repo (humans and agents).
 ## What muster is
 
 A local multi-agent coordination bus: independent coding-agent sessions (Claude
-Code + OpenAI Codex, each in its own tmux tab) hand tasks/messages to each other —
+Code + OpenAI Codex, several per project in one tmux session, one per pane —
+identity and labels are pane-scoped in this fork) hand tasks/messages to each other —
 no copy/paste, subscription-only (the bus never calls a model; it routes between
 agents already running on their own plans). One static Go binary, multi-mode
 (`serve` daemon · `mcp` stdio server · human CLI · `lambda` handler for the

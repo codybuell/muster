@@ -141,7 +141,7 @@ func TestSetSessionLabelDoesNotResurrectAPurgedAlias(t *testing.T) {
 		t.Fatalf("seed the lagging index copy: %v", err)
 	}
 
-	n, err := s.SetSessionLabel("dev-1", "/s", "$1", 100, "renamed", true)
+	n, err := s.SetSessionLabel("dev-1", "/s", "$1", 100, "", "renamed", true)
 	if err != nil {
 		t.Fatalf("SetSessionLabel: %v", err)
 	}

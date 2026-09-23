@@ -24,7 +24,13 @@ func enrichAgents(rows []agentRow) []enrichedAgent {
 		e := enrichedAgent{agentRow: a, EffLabel: a.Label, EffManual: a.LabelManual}
 		e.Live = tmuxenv.IsSessionAlive(a.SocketPath, a.SessionID, a.SessionCreated)
 		if e.Live {
-			e.EffLabel, e.EffManual = tmuxenv.SessionLabel(a.SocketPath, a.SessionID)
+			// Read through the pane when the row has one: labels are
+			// pane-scoped (fork), and a session query cannot see them.
+			target := a.SessionID
+			if a.PaneID != "" {
+				target = a.PaneID
+			}
+			e.EffLabel, e.EffManual = tmuxenv.SessionLabel(a.SocketPath, target)
 		}
 		out = append(out, e)
 	}

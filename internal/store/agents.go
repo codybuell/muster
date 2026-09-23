@@ -171,15 +171,21 @@ func (s *Store) DepartAgent(alias string) error {
 // MACHINE's tuple, sessionCreated says WHICH INCARNATION of it. Neither
 // implies the other — a colliding tuple on a peer machine has its own
 // unrelated creation times.
-func (s *Store) SetSessionLabel(deviceID, socketPath, sessionID string, sessionCreated int64, label string, manual bool) (int64, error) {
+//
+// paneID (fork): labels are pane-scoped, so a non-empty paneID narrows the
+// write to that pane's rows only — several agents in one tmux session each
+// carry their own label. An empty paneID keeps the session-wide write for a
+// caller with no pane (a shell that is not a tmux pane).
+func (s *Store) SetSessionLabel(deviceID, socketPath, sessionID string, sessionCreated int64, paneID, label string, manual bool) (int64, error) {
 	if socketPath == "" || sessionID == "" {
 		return 0, nil
 	}
 	res, err := s.db.Exec(`
 UPDATE agents SET label=?, label_manual=?
 WHERE device_id=? AND socket_path=? AND session_id=? AND departed=0
-  AND session_created=? AND session_created != 0`,
-		label, manual, deviceID, socketPath, sessionID, sessionCreated)
+  AND session_created=? AND session_created != 0
+  AND (? = '' OR pane_id = ?)`,
+		label, manual, deviceID, socketPath, sessionID, sessionCreated, paneID, paneID)
 	if err != nil {
 		return 0, err
 	}

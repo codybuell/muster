@@ -1556,15 +1556,24 @@ func TestHookProjectNameProjectsCustomTitle(t *testing.T) {
 	calls := captureTmuxCalls(t)
 
 	startCLITestDaemon(t)
-	registerAliveViaDaemon(t, "muster-9", "/s", "$1", 200)
+	// The row sits in the pane the capture names: the bus push is pane-scoped
+	// (fork), so a paneless row would no longer be this conversation's.
+	if _, err := callData("register_agent", map[string]any{
+		"alias": "muster-9", "socket_path": "/s", "session_id": "$1",
+		"session_created": int64(200), "pane_id": "%5",
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	var buf bytes.Buffer
 	c := tmuxenv.Capture{SocketPath: "/s", SessionID: "$1", SessionCreated: 200, PaneID: "%5"}
 	hookProjectName(c, harnessenv.CustomTitle(tp), &buf)
 
-	// tmux half: option + manual flag + refresh, all socket-aware
-	wantOpt := []string{"-S", "/s", "set-option", "-t", "$1", tmuxenv.LabelOption(), "nfl-3"}
-	wantMan := []string{"-S", "/s", "set-option", "-t", "$1", tmuxenv.LabelOption() + "_manual", "1"}
+	// tmux half: option + manual flag + refresh, all socket-aware and
+	// PANE-scoped (fork): the capture names a pane, so the name lands on it,
+	// not on every agent sharing the project's session.
+	wantOpt := []string{"-S", "/s", "set-option", "-p", "-t", "%5", tmuxenv.LabelOption(), "nfl-3"}
+	wantMan := []string{"-S", "/s", "set-option", "-p", "-t", "%5", tmuxenv.LabelOption() + "_manual", "1"}
 	if !containsCall(*calls, wantOpt) || !containsCall(*calls, wantMan) {
 		t.Fatalf("missing socket-aware option writes, got %v", *calls)
 	}
@@ -1638,8 +1647,14 @@ func TestHookProjectNameWarnsOnCollision(t *testing.T) {
 	t.Cleanup(func() { tmuxenv.Run = prev })
 
 	startCLITestDaemon(t)
-	// mine, and a same-project holder on a DIFFERENT tuple
-	registerProjectViaDaemon(t, "muster-9", "/s", "$1", 200, "muster")
+	// mine (in the pane the capture below names — the set_label push is
+	// pane-scoped in this fork), and a same-project holder on a DIFFERENT tuple
+	if _, err := callData("register_agent", map[string]any{
+		"alias": "muster-9", "socket_path": "/s", "session_id": "$1",
+		"session_created": int64(200), "pane_id": "%5", "project": "muster",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	registerProjectViaDaemon(t, "holder", "/s", "$2", 300, "muster")
 	if _, err := callData("set_label", map[string]any{
 		"socket_path": "/s", "session_id": "$2", "session_created": int64(300),

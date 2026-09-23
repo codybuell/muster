@@ -155,15 +155,24 @@ func hookProjectName(c tmuxenv.Capture, title string, out io.Writer) {
 		return
 	}
 	opt := tmuxenv.LabelOption()
-	if err := tmuxenv.SetSessionOptionOn(c.SocketPath, c.SessionID, opt, title); err != nil {
+	// Pane scope (fork): the conversation's name belongs to the pane it runs
+	// in, not to every agent in the project's session. A capture with only a
+	// session (no pane) keeps the session-wide write.
+	setOpt := func(name, value string) error {
+		if c.PaneID != "" {
+			return tmuxenv.SetPaneOptionOn(c.SocketPath, c.PaneID, name, value)
+		}
+		return tmuxenv.SetSessionOptionOn(c.SocketPath, c.SessionID, name, value)
+	}
+	if err := setOpt(opt, title); err != nil {
 		return // tmux unreachable: leave every surface as-is
 	}
-	_ = tmuxenv.SetSessionOptionOn(c.SocketPath, c.SessionID, opt+"_manual", "1")
+	_ = setOpt(opt+"_manual", "1")
 	_ = tmuxenv.RefreshClientOn(c.SocketPath) // best-effort: repaint title bars
 	if _, err := callData("set_label", map[string]any{
 		"socket_path": c.SocketPath, "session_id": c.SessionID,
-		"session_created": c.SessionCreated,
-		"label":           title, "label_manual": true,
+		"session_created": c.SessionCreated, "pane_id": c.PaneID,
+		"label": title, "label_manual": true,
 	}); err != nil {
 		_, _ = fmt.Fprintf(out, "muster: session name %q set in tmux; bus sync failed (%v) — refreshes on next register\n", title, err)
 		return
@@ -194,8 +203,8 @@ func warnLabelCollision(title string, c tmuxenv.Capture, out io.Writer) {
 		if a.Departed || !a.LabelManual || a.Label != title || a.Project != myProject {
 			continue
 		}
-		if a.SocketPath == c.SocketPath && a.SessionID == c.SessionID {
-			continue // my own tuple
+		if a.SocketPath == c.SocketPath && a.SessionID == c.SessionID && (c.PaneID == "" || a.PaneID == c.PaneID) {
+			continue // my own pane (fork: a sibling pane in my session IS a collision)
 		}
 		_, _ = fmt.Fprintf(out, "muster: note — label %q is also held by %s; sends to the bare label will error as ambiguous until one of you renames\n", title, a.Alias)
 	}
@@ -618,7 +627,7 @@ func hookStopTmuxEnv(h harnessenv.Capture, out io.Writer) {
 	}
 	socketPath := tmuxenv.SocketFromEnv()
 	sessionID := tmuxenv.CurrentSessionID()
-	label := tmuxenv.CurrentSessionOption(tmuxenv.LabelOption())
+	label, _ := tmuxenv.CurrentLabel() // the pane's own label, else the inherited one (fork)
 	hookStopDrain(socketPath, sessionID, tmuxenv.CurrentSessionCreated(), os.Getenv("TMUX_PANE"), optCount, label, h, out)
 }
 

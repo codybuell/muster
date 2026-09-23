@@ -65,6 +65,19 @@ func cmdLabel(args []string, out io.Writer) error {
 	}
 	opt := tmuxenv.LabelOption()
 	manualOpt := opt + "_manual"
+	// Pane scope (fork): one tmux session per project holds several agents,
+	// one per pane, so the label lives on the pane. Outside a pane (no
+	// $TMUX_PANE — a shell attached some other way) the session option is
+	// the only place left, and the old session-wide behaviour stands.
+	pane := tmuxenv.CurrentPaneID()
+	scope := "session"
+	set := tmuxenv.SetSessionOption
+	unset := tmuxenv.UnsetSessionOption
+	if pane != "" {
+		scope = "pane"
+		set = func(n, v string) error { return tmuxenv.SetPaneOption(pane, n, v) }
+		unset = func(n string) error { return tmuxenv.UnsetPaneOption(pane, n) }
+	}
 	// sessionCreated is the ambient incarnation proof (spec §5.1): the same
 	// capture hookCapture uses ambient-side (tmuxenv.CaptureEnv), so the
 	// set_label push can only ever land on THIS session's rows, never a
@@ -72,33 +85,33 @@ func cmdLabel(args []string, out io.Writer) error {
 	// (SocketFromEnv/CurrentSessionID) — only SessionCreated is new here.
 	sessionCreated := tmuxenv.CaptureEnv().SessionCreated
 	if *clearFlag || name == "" {
-		if err := tmuxenv.UnsetSessionOption(opt); err != nil {
+		if err := unset(opt); err != nil {
 			return err
 		}
-		if err := tmuxenv.UnsetSessionOption(manualOpt); err != nil {
+		if err := unset(manualOpt); err != nil {
 			return err
 		}
 		_ = tmuxenv.RefreshClient() // best-effort: repaint title bars
 		socket := tmuxenv.SocketFromEnv()
 		sessionID := tmuxenv.CurrentSessionID()
-		syncLabelToBus(out, "", false, socket, sessionID, sessionCreated)
+		syncLabelToBus(out, "", false, socket, sessionID, sessionCreated, pane)
 		_, err := fmt.Fprintln(out, "label cleared")
 		return err
 	}
-	if err := tmuxenv.SetSessionOption(opt, name); err != nil {
+	if err := set(opt, name); err != nil {
 		return err
 	}
-	if err := tmuxenv.SetSessionOption(manualOpt, "1"); err != nil {
+	if err := set(manualOpt, "1"); err != nil {
 		return err
 	}
 	_ = tmuxenv.RefreshClient() // best-effort: repaint title bars
 	socket := tmuxenv.SocketFromEnv()
 	sessionID := tmuxenv.CurrentSessionID()
-	syncLabelToBus(out, name, true, socket, sessionID, sessionCreated)
+	syncLabelToBus(out, name, true, socket, sessionID, sessionCreated, pane)
 	if !*noInject && socket != "" && sessionID != "" {
-		syncAgentName(out, name, socket, sessionID)
+		syncAgentName(out, name, socket, sessionID, pane)
 	}
-	_, err := fmt.Fprintf(out, "labeled this session %q (%s)\n", name, opt)
+	_, err := fmt.Fprintf(out, "labeled this %s %q (%s)\n", scope, name, opt)
 	return err
 }
 
@@ -116,13 +129,16 @@ func cmdLabel(args []string, out io.Writer) error {
 // the store-side write (SetSessionLabel) can never land on a recycled-ID
 // ghost; a caller with no proof (0) still pushes, but the store then updates
 // nothing, degrading to the same "refreshes on next register" story.
-func syncLabelToBus(out io.Writer, label string, manual bool, socket, sessionID string, sessionCreated int64) {
+//
+// paneID narrows the write to the one pane that was labelled (fork); "" keeps
+// the session-wide write for a caller with no ambient pane.
+func syncLabelToBus(out io.Writer, label string, manual bool, socket, sessionID string, sessionCreated int64, paneID string) {
 	if socket == "" || sessionID == "" {
 		return
 	}
 	if _, err := callData("set_label", map[string]any{
 		"socket_path": socket, "session_id": sessionID, "session_created": sessionCreated,
-		"label": label, "label_manual": manual,
+		"pane_id": paneID, "label": label, "label_manual": manual,
 	}); err != nil {
 		_, _ = fmt.Fprintf(out, "warning: bus label sync failed (%v); the stored label refreshes on this session's next register\n", err)
 	}
@@ -144,7 +160,10 @@ func syncLabelToBus(out io.Writer, label string, manual bool, socket, sessionID 
 // syncLabelToBus: a skipped or failed injection never fails the label
 // write. Clearing never injects (there is no "/rename to nothing" gesture
 // worth typing at a session).
-func syncAgentName(out io.Writer, name, socket, sessionID string) {
+//
+// paneID (fork): with several agents in one session, only the labelled pane's
+// own harness is renamed; "" (no ambient pane) keeps the session-wide match.
+func syncAgentName(out io.Writer, name, socket, sessionID, paneID string) {
 	raw, err := callData("list_agents", nil)
 	if err != nil {
 		return // no daemon → no roster to gate on; the tmux label already landed
@@ -162,7 +181,7 @@ func syncAgentName(out io.Writer, name, socket, sessionID string) {
 	}}
 	for _, ag := range rows {
 		if ag.Departed || renameCommand(ag.ModelType) == "" || ag.SocketPath != socket ||
-			ag.SessionID != sessionID || ag.PaneID == "" {
+			ag.SessionID != sessionID || ag.PaneID == "" || (paneID != "" && ag.PaneID != paneID) {
 			continue
 		}
 		if !tmuxenv.IsPaneAlive(socket, ag.PaneID) {

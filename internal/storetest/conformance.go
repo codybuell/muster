@@ -73,6 +73,7 @@ var cases = []conformanceCase{
 	{"SetSessionLabelSparesACollidingDevice", testSetSessionLabelDeviceCollision},
 	{"SetSessionLabelScopesToTheProvenIncarnation", testSetSessionLabelIncarnation},
 	{"SetSessionLabelRefusesAnUnprovenIncarnation", testSetSessionLabelZeroIncarnation},
+	{"SetSessionLabelScopesToOnePaneWhenGiven", testSetSessionLabelPaneScoped},
 	{"DepartStaleSiblingsGhostGuard", testDepartStaleSiblings},
 	{"DepartStaleSiblingsNoOpsOnEmptyTuple", testDepartStaleSiblingsEmptyTuple},
 	{"DepartStaleSiblingsSparesACollidingDevice", testDepartStaleSiblingsDeviceCollision},
@@ -508,7 +509,7 @@ func testSetSessionLabel(t *testing.T, s store.API) {
 		t.Fatalf("DepartAgent: %v", err)
 	}
 
-	n, err := s.SetSessionLabel("", sock, sess, liveCreated, "backend", true)
+	n, err := s.SetSessionLabel("", sock, sess, liveCreated, "", "backend", true)
 	if err != nil {
 		t.Fatalf("SetSessionLabel: %v", err)
 	}
@@ -530,7 +531,7 @@ func testSetSessionLabel(t *testing.T, s store.API) {
 
 func testSetSessionLabelEmptyTuple(t *testing.T, s store.API) {
 	for _, tc := range []struct{ sock, sess string }{{"", "$1"}, {"/tmp/s", ""}, {"", ""}} {
-		n, err := s.SetSessionLabel("", tc.sock, tc.sess, liveCreated, "x", true)
+		n, err := s.SetSessionLabel("", tc.sock, tc.sess, liveCreated, "", "x", true)
 		if err != nil {
 			t.Fatalf("SetSessionLabel(%q,%q): %v", tc.sock, tc.sess, err)
 		}
@@ -612,7 +613,7 @@ func testSetSessionLabelDeviceCollision(t *testing.T, s store.API) {
 	mustRegister(t, s, store.Agent{Alias: "mine", DeviceID: "dev-a", SocketPath: sock, SessionID: sess})
 	mustRegister(t, s, store.Agent{Alias: "theirs", DeviceID: "dev-b", SocketPath: sock, SessionID: sess})
 
-	n, err := s.SetSessionLabel("dev-a", sock, sess, liveCreated, "backend", true)
+	n, err := s.SetSessionLabel("dev-a", sock, sess, liveCreated, "", "backend", true)
 	if err != nil {
 		t.Fatalf("SetSessionLabel: %v", err)
 	}
@@ -3063,7 +3064,7 @@ func testSetSessionLabelIncarnation(t *testing.T, s store.API) {
 	mustRegister(t, s, store.Agent{Alias: "current", SocketPath: sock, SessionID: sess, SessionCreated: liveCreated})
 	mustRegister(t, s, store.Agent{Alias: "ghost", SocketPath: sock, SessionID: sess, SessionCreated: ghostCreated})
 
-	n, err := s.SetSessionLabel("", sock, sess, liveCreated, "nfl-3", true)
+	n, err := s.SetSessionLabel("", sock, sess, liveCreated, "", "nfl-3", true)
 	if err != nil {
 		t.Fatalf("SetSessionLabel: %v", err)
 	}
@@ -3079,6 +3080,42 @@ func testSetSessionLabelIncarnation(t *testing.T, s store.API) {
 	}
 }
 
+// testSetSessionLabelPaneScoped (fork): one tmux session per project holds
+// several agents, one per pane, and a label names ONE of them. A write that
+// names a pane lands on that pane's rows only; a write without a pane keeps
+// the old session-wide meaning, so a caller outside any pane still works.
+func testSetSessionLabelPaneScoped(t *testing.T, s store.API) {
+	const sock, sess = "/private/tmp/tmux-501/default", "$1"
+	mustRegister(t, s, store.Agent{Alias: "main", SocketPath: sock, SessionID: sess, PaneID: "%1", SessionCreated: liveCreated})
+	mustRegister(t, s, store.Agent{Alias: "astra-a", SocketPath: sock, SessionID: sess, PaneID: "%2", SessionCreated: liveCreated})
+	mustRegister(t, s, store.Agent{Alias: "astra-b", SocketPath: sock, SessionID: sess, PaneID: "%3", SessionCreated: liveCreated})
+
+	n, err := s.SetSessionLabel("", sock, sess, liveCreated, "%2", "ASTRA-A", true)
+	if err != nil {
+		t.Fatalf("SetSessionLabel: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("labelled %d rows, want 1 — only pane %%2's agent", n)
+	}
+	for _, tc := range []struct{ alias, want string }{{"main", ""}, {"astra-a", "ASTRA-A"}, {"astra-b", ""}} {
+		got, _, err := s.GetAgent(tc.alias)
+		if err != nil {
+			t.Fatalf("GetAgent %s: %v", tc.alias, err)
+		}
+		if got.Label != tc.want {
+			t.Errorf("%s label = %q, want %q", tc.alias, got.Label, tc.want)
+		}
+	}
+	// A pane nobody registered from names nothing.
+	if n, err := s.SetSessionLabel("", sock, sess, liveCreated, "%9", "ghost", true); err != nil || n != 0 {
+		t.Fatalf("unknown pane labelled %d rows (err %v), want 0", n, err)
+	}
+	// No pane: the whole session, as before.
+	if n, err := s.SetSessionLabel("", sock, sess, liveCreated, "", "everyone", true); err != nil || n != 3 {
+		t.Fatalf("session-wide write labelled %d rows (err %v), want 3", n, err)
+	}
+}
+
 // testSetSessionLabelZeroIncarnation: zero is the ABSENCE of proof, not a
 // value to match on. A caller that cannot name its incarnation writes nothing
 // — including onto legacy rows that also carry 0, which would otherwise make
@@ -3089,7 +3126,7 @@ func testSetSessionLabelZeroIncarnation(t *testing.T, s store.API) {
 	mustRegisterLegacy(t, s, store.Agent{Alias: "legacy", SocketPath: sock, SessionID: sess})
 	mustRegister(t, s, store.Agent{Alias: "current", SocketPath: sock, SessionID: sess, SessionCreated: liveCreated})
 
-	n, err := s.SetSessionLabel("", sock, sess, 0, "nfl-3", true)
+	n, err := s.SetSessionLabel("", sock, sess, 0, "", "nfl-3", true)
 	if err != nil {
 		t.Fatalf("SetSessionLabel: %v", err)
 	}

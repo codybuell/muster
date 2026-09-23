@@ -686,7 +686,10 @@ func (s *Store) DeleteAgent(alias string) error {
 // The empty-tuple guard above already excludes the paneless case, so
 // sameSession's socketPath exemption cannot fire here; the incarnation clause
 // is unconditional in practice.
-func (s *Store) SetSessionLabel(deviceID, socketPath, sessionID string, sessionCreated int64, label string, manual bool) (int64, error) {
+//
+// paneID (fork): labels are pane-scoped, so a non-empty paneID narrows the
+// write to that pane's rows; "" keeps the session-wide write.
+func (s *Store) SetSessionLabel(deviceID, socketPath, sessionID string, sessionCreated int64, paneID, label string, manual bool) (int64, error) {
 	if socketPath == "" || sessionID == "" {
 		return 0, nil
 	}
@@ -699,6 +702,9 @@ func (s *Store) SetSessionLabel(deviceID, socketPath, sessionID string, sessionC
 	for _, item := range items {
 		a := itemToAgent(item)
 		if a.Departed || !sameSession(a, deviceID, socketPath, sessionID, sessionCreated) {
+			continue
+		}
+		if paneID != "" && a.PaneID != paneID {
 			continue
 		}
 		_, err := s.c.UpdateItem(ctx, &dynamodb.UpdateItemInput{

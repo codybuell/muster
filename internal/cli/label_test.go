@@ -109,9 +109,23 @@ func TestLabelSyncsStoredLabelToBus(t *testing.T) {
 	// worker/worker-2 carry the SAME session_created the stub answers below
 	// for #{session_created} — cmdLabel's set_label push is now
 	// incarnation-scoped (spec §5.1), so a mismatch (or the default 0 from
-	// registerViaDaemon) would silently update 0 rows.
-	registerAliveViaDaemon(t, "worker", "/tmp/sock", "$1", 500)
-	registerAliveViaDaemon(t, "worker-2", "/tmp/sock", "$1", 500)
+	// registerViaDaemon) would silently update 0 rows. Both sit in the
+	// ambient pane %5 (fork: the push is pane-scoped too — a sibling pane's
+	// agent, sibling below, must NOT pick up this pane's name).
+	for _, alias := range []string{"worker", "worker-2"} {
+		if _, err := callData("register_agent", map[string]any{
+			"alias": alias, "socket_path": "/tmp/sock", "session_id": "$1",
+			"pane_id": "%5", "session_created": 500, "model_type": "codex",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := callData("register_agent", map[string]any{
+		"alias": "sibling", "socket_path": "/tmp/sock", "session_id": "$1",
+		"pane_id": "%6", "session_created": 500, "model_type": "codex",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	registerViaDaemon(t, sock, "bystander", "/tmp/sock", "$9")
 	prev := tmuxenv.Run
 	tmuxenv.Run = func(args ...string) (string, error) {
@@ -132,7 +146,7 @@ func TestLabelSyncsStoredLabelToBus(t *testing.T) {
 	if strings.Contains(buf.String(), "warning") {
 		t.Fatalf("sync must succeed against the test daemon, got %q", buf.String())
 	}
-	want := map[string]string{"worker": "datalake", "worker-2": "datalake", "bystander": ""}
+	want := map[string]string{"worker": "datalake", "worker-2": "datalake", "sibling": "", "bystander": ""}
 	for _, a := range listAgentsForTest(t, sock) {
 		if a.Label != want[a.Alias] || (a.Label != "" && !a.LabelManual) {
 			t.Errorf("%s: stored label=(%q, manual=%v), want %q manual", a.Alias, a.Label, a.LabelManual, want[a.Alias])
@@ -146,6 +160,64 @@ func TestLabelSyncsStoredLabelToBus(t *testing.T) {
 		if a.Alias != "bystander" && (a.Label != "" || a.LabelManual) {
 			t.Errorf("%s: stored label must clear, got (%q, manual=%v)", a.Alias, a.Label, a.LabelManual)
 		}
+	}
+}
+
+// TestLabelScopesToTheAmbientPane (fork): with $TMUX_PANE set, `muster label`
+// writes PANE options (`set-option -p -t <pane>`), not session ones, so the
+// other agents sharing the project's tmux session keep their own names.
+// Clearing unsets at the same scope.
+func TestLabelScopesToTheAmbientPane(t *testing.T) {
+	t.Setenv("TMUX", "/tmp/sock,1,0")
+	t.Setenv("TMUX_PANE", "%7")
+	var calls [][]string
+	prev := tmuxenv.Run
+	tmuxenv.Run = func(args ...string) (string, error) {
+		calls = append(calls, append([]string(nil), args...))
+		return "", nil
+	}
+	t.Cleanup(func() { tmuxenv.Run = prev })
+
+	var buf bytes.Buffer
+	if err := cmdLabel([]string{"ASTRA-A"}, &buf); err != nil {
+		t.Fatalf("label: %v", err)
+	}
+	// With a pane, CaptureEnv also probes session id/name/created/label
+	// through the pane before the writes; find the writes by shape.
+	var sets [][]string
+	for _, c := range calls {
+		if c[0] == "set-option" {
+			sets = append(sets, c)
+		}
+	}
+	if len(sets) != 2 {
+		t.Fatalf("expected 2 set-option calls, got %v", calls)
+	}
+	want := []string{"set-option", "-p", "-t", "%7", "@claude_task", "ASTRA-A"}
+	if strings.Join(sets[0], " ") != strings.Join(want, " ") {
+		t.Fatalf("label write = %v, want %v", sets[0], want)
+	}
+	wantManual := []string{"set-option", "-p", "-t", "%7", "@claude_task_manual", "1"}
+	if strings.Join(sets[1], " ") != strings.Join(wantManual, " ") {
+		t.Fatalf("manual write = %v, want %v", sets[1], wantManual)
+	}
+	if !strings.Contains(buf.String(), "labeled this pane") {
+		t.Fatalf("confirmation must say pane, got %q", buf.String())
+	}
+
+	calls = nil
+	if err := cmdLabel([]string{"--clear"}, &buf); err != nil {
+		t.Fatalf("label --clear: %v", err)
+	}
+	var unsets [][]string
+	for _, c := range calls {
+		if c[0] == "set-option" {
+			unsets = append(unsets, c)
+		}
+	}
+	wantUnset := []string{"set-option", "-p", "-u", "-t", "%7", "@claude_task"}
+	if len(unsets) != 2 || strings.Join(unsets[0], " ") != strings.Join(wantUnset, " ") {
+		t.Fatalf("clear must unset at pane scope, got %v", unsets)
 	}
 }
 
@@ -166,6 +238,7 @@ func TestLabelRequiresTmux(t *testing.T) {
 func TestLabelRenamesLiveClaudePane(t *testing.T) {
 	startCLITestDaemon(t)
 	t.Setenv("TMUX", "/tmp/sock,1,0")
+	t.Setenv("TMUX_PANE", "%5") // the labelled pane (fork: rename is pane-scoped); also shields the test from a real tmux pane
 	// session_created must be explicit and non-zero: spec §5.1 (2026-08-05)
 	// made created=0 never read alive (an unprovable incarnation can't
 	// attribute a live session), so registerClaudeViaDaemon's implicit 0
@@ -223,6 +296,7 @@ func TestLabelRenamesLiveClaudePane(t *testing.T) {
 func TestLabelRenamesLiveCursorPane(t *testing.T) {
 	startCLITestDaemon(t)
 	t.Setenv("TMUX", "/tmp/sock,1,0")
+	t.Setenv("TMUX_PANE", "%5")
 	// session_created must be explicit and non-zero: spec §5.1 (2026-08-05)
 	// made created=0 never read alive, so registerModelViaDaemon's implicit
 	// 0 would no longer pass the liveness gate this test exercises.
@@ -446,6 +520,7 @@ func TestLabelNoInjectSkipsRename(t *testing.T) {
 func TestLabelRenamesLivePiPane(t *testing.T) {
 	startCLITestDaemon(t)
 	t.Setenv("TMUX", "/tmp/sock,1,0")
+	t.Setenv("TMUX_PANE", "%5")
 	if _, err := callData("register_agent", map[string]any{
 		"alias": "worker", "socket_path": "/tmp/sock", "session_id": "$1",
 		"pane_id": "%5", "model_type": "pi", "session_created": 1700000000,

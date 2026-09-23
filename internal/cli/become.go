@@ -131,7 +131,7 @@ func cmdBecome(args []string, out io.Writer) error {
 	// statusline promoting a /rename the agent itself typed) — re-injecting
 	// would loop the same text back into the pane.
 	if !*noInject {
-		syncAgentName(out, shown, c.SocketPath, c.SessionID)
+		syncAgentName(out, shown, c.SocketPath, c.SessionID, c.PaneID)
 	}
 	_, err = fmt.Fprintf(out, "you are now '%s' (was '%s') — %d unread thread(s)\n", shown, dispAlias(fromAlias), res.Unread)
 	if err != nil {

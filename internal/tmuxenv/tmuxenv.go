@@ -163,6 +163,13 @@ func SessionName(socket, target string) string {
 
 // SessionLabel reads the label option and its manual flag for target (a pane or
 // session) on socket. manual is true only when <option>_manual == "1".
+//
+// Labels are written at PANE scope (fork: one tmux session per project, one
+// agent per pane — see SetPaneOption), and tmux resolves a user option for a
+// pane target through the pane → window → session chain, so a pane that was
+// never labelled itself still reads its session's label. Callers that hold a
+// pane id must pass the pane, never the session: the session query cannot
+// see a pane-scoped label at all.
 func SessionLabel(socket, target string) (string, bool) {
 	opt := LabelOption()
 	raw := query(socket, target, "#{"+opt+"}\x1f#{"+opt+"_manual}")
@@ -260,6 +267,53 @@ func UnsetSessionOption(name string) error {
 func SetSessionOptionOn(socket, target, name, value string) error {
 	_, err := Run("-S", socket, "set-option", "-t", target, name, value)
 	return err
+}
+
+// CurrentPaneID returns the ambient pane ($TMUX_PANE, e.g. "%62"), or "" when
+// the process was not spawned from a tmux pane. Labels are scoped to it.
+func CurrentPaneID() string {
+	return os.Getenv("TMUX_PANE")
+}
+
+// SetPaneOption sets a tmux user option at PANE scope on the ambient server
+// (`set-option -p -t <pane>`) — the fork's label scope: one tmux session per
+// project holds several agents in several panes, and a session-level option
+// would name all of them at once. Needs tmux ≥ 3.0 for pane options.
+func SetPaneOption(paneID, name, value string) error {
+	_, err := Run("set-option", "-p", "-t", paneID, name, value)
+	return err
+}
+
+// UnsetPaneOption unsets a pane-scoped user option on the ambient server.
+// Once unset, the pane reads its window's or session's value again, if any.
+func UnsetPaneOption(paneID, name string) error {
+	_, err := Run("set-option", "-p", "-u", "-t", paneID, name)
+	return err
+}
+
+// SetPaneOptionOn is SetPaneOption for an explicit socket — the env-stripped
+// counterpart, for the SessionStart projection that found its pane by
+// walking process ancestry rather than reading $TMUX.
+func SetPaneOptionOn(socket, paneID, name, value string) error {
+	_, err := Run("-S", socket, "set-option", "-p", "-t", paneID, name, value)
+	return err
+}
+
+// CurrentLabel reads the ambient pane's effective label (its own pane-scoped
+// value, else the inherited window/session one) with its manual flag. With no
+// ambient pane it falls back to the session's options, exactly as before
+// labels became pane-scoped.
+func CurrentLabel() (string, bool) {
+	opt := LabelOption()
+	if pane := CurrentPaneID(); pane != "" {
+		out, err := Run("display-message", "-p", "-t", pane, "#{"+opt+"}\x1f#{"+opt+"_manual}")
+		if err != nil || out == "" {
+			return "", false
+		}
+		parts := strings.SplitN(out, "\x1f", 2)
+		return parts[0], len(parts) > 1 && parts[1] == "1"
+	}
+	return CurrentSessionOption(opt), CurrentSessionOption(opt+"_manual") == "1"
 }
 
 // RefreshClientOn repaints the attached clients of the server on socket —
