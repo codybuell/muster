@@ -191,3 +191,17 @@ func TestFromEnvClaudeVariableWins(t *testing.T) {
 		t.Fatalf("SessionID = %q, want claude-uuid", got)
 	}
 }
+
+func TestFromEnvCodexConversationIdentity(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	t.Setenv("AGENT_SESSION_ID", "")
+	t.Setenv("CODEX_THREAD_ID", "thread-a")
+	t.Setenv("CODEX_SESSION_ID", "session-b")
+	if got := FromEnv().SessionID; got != "thread-a" {
+		t.Fatalf("thread identity = %q", got)
+	}
+	t.Setenv("CODEX_THREAD_ID", "")
+	if got := FromEnv().SessionID; got != "session-b" {
+		t.Fatalf("session fallback = %q", got)
+	}
+}

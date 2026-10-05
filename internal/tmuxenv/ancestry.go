@@ -158,7 +158,13 @@ func capturePane(sock, paneID, sessionID, sessionName string, created int64) Cap
 // behavior), NEVER a cwd-derived guess — two sessions in one directory is
 // normal, and mis-anchoring an identity is worse than not anchoring it.
 func CaptureFromAncestry() Capture {
-	ancestors := AncestorPIDs()
+	if SharedCodexDaemon() {
+		return Capture{}
+	}
+	return captureFromPIDs(AncestorPIDs())
+}
+
+func captureFromPIDs(ancestors []int) Capture {
 	sockets, _ := filepath.Glob(filepath.Join(SocketDir(), "*"))
 	for _, sock := range sockets {
 		out, err := Run("-S", sock, "list-panes", "-aF",

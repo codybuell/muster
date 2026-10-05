@@ -2257,3 +2257,16 @@ func TestSessionAliasesForHookFallbackStaysEmptyWithNoSessionName(t *testing.T) 
 		t.Fatalf("fallback aliases = %q, want a single empty string (nothing to seed)", got)
 	}
 }
+
+func TestCodexHookDoesNotAdoptSharedDaemonPane(t *testing.T) {
+	oldAnc, oldArgv := tmuxenv.AncestorPIDs, tmuxenv.ProcessArgv
+	t.Cleanup(func() { tmuxenv.AncestorPIDs, tmuxenv.ProcessArgv = oldAnc, oldArgv })
+	tmuxenv.AncestorPIDs = func() []int { return []int{42} }
+	tmuxenv.ProcessArgv = func(int) string { return "codex app-server --managed-daemon" }
+	t.Setenv("TMUX", "/tmp/wrong-project,1,0")
+	t.Setenv("TMUX_PANE", "%99")
+	c := hookCaptureFor("codex", harnessenv.Capture{SessionID: "no-such-live-codex-client"})
+	if c.SocketPath != "" || c.PaneID != "" {
+		t.Fatalf("unproven hook adopted daemon identity: %+v", c)
+	}
+}

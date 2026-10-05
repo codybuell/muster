@@ -51,6 +51,12 @@ func FromEnv() Capture {
 	if id == "" {
 		id = os.Getenv("AGENT_SESSION_ID")
 	}
+	if id == "" {
+		id = os.Getenv("CODEX_THREAD_ID")
+	}
+	if id == "" {
+		id = os.Getenv("CODEX_SESSION_ID")
+	}
 	return Capture{SessionID: id, CWD: cwd}
 }
 

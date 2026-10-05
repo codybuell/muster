@@ -359,6 +359,13 @@ func RefreshClient() error {
 
 // CaptureEnv reads the current process's tmux environment into a Capture.
 func CaptureEnv() Capture {
+	if SharedCodexDaemon() {
+		id := os.Getenv("CODEX_THREAD_ID")
+		if id == "" {
+			id = os.Getenv("CODEX_SESSION_ID")
+		}
+		return CaptureCodexThread(id)
+	}
 	socket := SocketFromEnv()
 	pane := os.Getenv("TMUX_PANE")
 	c := Capture{SocketPath: socket, PaneID: pane, Project: ProjectFromSocket(socket)}

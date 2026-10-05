@@ -535,3 +535,21 @@ binary it cannot fork. The binding terms are in [LICENSE](LICENSE).
 
 Versions before v0.18.0 were released under the MIT License and remain MIT in
 perpetuity; the Business Source License applies from v0.18.0 onward.
+
+### Codex shared-server identity
+
+Codex's shared app-server can host multiple terminal conversations while its
+process ancestry and inherited `TMUX_PANE` still point at the first client.
+Those values must not be used as proof that a hook or MCP call owns that pane.
+Muster resolves a hook's conversation UUID against a unique live `codex resume
+<UUID>` client. Missing or ambiguous matches remain unproven; it never guesses
+from a working directory. CLI tools also recognize `CODEX_THREAD_ID` and
+`CODEX_SESSION_ID`.
+
+For reliable MCP identity with Codex versions that do not forward the thread ID
+to stdio MCP servers, start each agent with `codex --no-daemon resume <UUID>`.
+This gives its tools and hooks their own process ancestry. A shared-server MCP
+process without a conversation ID deliberately cannot claim a terminal identity;
+use the CLI from that conversation until restarting it in independent mode.
+Changing the installed Muster binary updates hooks immediately, but existing MCP
+processes must be restarted to pick up the identity guard.

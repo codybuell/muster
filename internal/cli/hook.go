@@ -85,8 +85,8 @@ func cmdHook(args []string, stdin io.Reader, out io.Writer) error {
 	}
 	switch args[0] {
 	case "SessionStart":
-		c := hookCapture()
 		h := harnessenv.FromHookPayload(payload)
+		c := hookCaptureFor(model, h)
 		var start struct {
 			Source string `json:"source"`
 		}
@@ -134,7 +134,8 @@ func cmdHook(args []string, stdin io.Reader, out io.Writer) error {
 		// resolve ITS tuple, which is what scopes hookSessionEnd's tombstone
 		// sweep to that tuple instead of every alias the harness session
 		// ever registered (finding F2).
-		hookSessionEnd(hookCapture(), harnessenv.FromHookPayload(payload))
+		h := harnessenv.FromHookPayload(payload)
+		hookSessionEnd(hookCaptureFor(model, h), h)
 	case "Stop":
 		hookStop(payload, model, out)
 	}
@@ -289,6 +290,15 @@ func hookCapture() tmuxenv.Capture {
 		return c
 	}
 	return tmuxenv.CaptureFromAncestry()
+}
+
+// Hooks carry the conversation UUID even when the shared daemon strips
+// per-thread environment variables. Never adopt its first client's pane.
+func hookCaptureFor(model string, h harnessenv.Capture) tmuxenv.Capture {
+	if model == "codex" && tmuxenv.SharedCodexDaemon() {
+		return tmuxenv.CaptureCodexThread(h.SessionID)
+	}
+	return hookCapture()
 }
 
 // hookRegisterPane registers the session-name alias for a pane-anchored
@@ -683,6 +693,16 @@ func hookStop(payload []byte, model string, out io.Writer) {
 	}
 
 	h := harnessenv.FromHookPayload(payload)
+	if model == "codex" && tmuxenv.SharedCodexDaemon() {
+		c := hookCaptureFor(model, h)
+		if c.SocketPath != "" && c.PaneID != "" {
+			hookSyncName(c, h, model)
+			hookStopWalked(c, h, out)
+		} else {
+			hookStopPaneless(h, out)
+		}
+		return
+	}
 
 	if os.Getenv("TMUX") != "" {
 		hookSyncName(tmuxenv.CaptureEnv(), h, model)
