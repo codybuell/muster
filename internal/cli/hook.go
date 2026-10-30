@@ -833,11 +833,16 @@ func hookStopPaneless(h harnessenv.Capture, out io.Writer) {
 	// split identity spanning both would need two queries whose overlapping
 	// threads can't be deduplicated client-side — the aliases list still
 	// names every identity, so nothing goes undrained.
-	sock, sid, created := "", h.SessionID, int64(0)
+	sock, sid, created, pane := "", h.SessionID, int64(0), ""
 	if tup != nil {
 		sock, sid, created = tup.SocketPath, tup.SessionID, tup.SessionCreated
+		// Scope the count to the handshake row's own pane. An empty pane asks
+		// for the whole tmux session's sum, so a harness that runs hooks
+		// outside the pane (no $TMUX, no walkable ancestry) was told to drain
+		// every sibling pane's mail and blocked on Stop forever.
+		pane = tup.PaneID
 	}
-	total, action, ok := sessionUnreadForHook(sock, sid, created, "")
+	total, action, ok := sessionUnreadForHook(sock, sid, created, pane)
 	if !ok || total <= 0 {
 		return
 	}
